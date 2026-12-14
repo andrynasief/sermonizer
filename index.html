@@ -5,9 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#101112" />
     <title>Sermonizer — Live translation</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Kumbh+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <style>
       :root {
         color-scheme: dark;
@@ -40,20 +37,7 @@
 
       .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
 
-      .topbar {
-        height: 60px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0 28px;
-        border-bottom: 1px solid #242729;
-      }
-
-      .brand { display: flex; align-items: center; }
-      .brand-name { font-size: 16px; font-weight: 650; letter-spacing: -.035em; }
-
-      .connection-state { display: flex; align-items: center; gap: 9px; color: #b7bbb8; font-size: 12px; }
-      .state-dot { width: 7px; height: 7px; border-radius: 50%; background: #8caa94; box-shadow: 0 0 12px #8caa9440; }
+      .brand-name { margin: 0 0 20px; font-size: 22px; font-weight: 650; letter-spacing: -.04em; }
 
       main {
         width: min(1680px, 100%);
@@ -119,7 +103,7 @@
       .icon-button:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #a8c5af; outline-offset: 3px; }
 
       .control-panel { padding: 20px; border: 1px solid var(--border); border-radius: 12px; background: #151718; display: flex; flex-direction: column; }
-      .control-title { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -.02em; }
+      .control-title { margin: 0 0 14px; font-size: 14px; font-weight: 600; letter-spacing: -.02em; }
       .control-description { margin: 7px 0 22px; color: var(--muted); font-size: 11px; line-height: 1.6; }
       .control-divider { height: 1px; margin: 21px 0; background: #292d2e; }
       .field-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; color: #c3c7c4; font-size: 11px; font-weight: 600; }
@@ -145,6 +129,17 @@
       }
       .start-button:hover { background: #c5dfcd; transform: translateY(-1px); }
       .start-button:active { transform: translateY(0); }
+      .start-button:disabled, .icon-button:disabled { opacity: .55; cursor: default; transform: none; }
+      .button-copy { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 0; }
+      .button-status { max-width: 160px; font-size: 9px; font-weight: 600; line-height: 1.2; }
+      .button-status:empty { display: none; }
+      .setup-dialog { width: min(360px, calc(100% - 32px)); padding: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); }
+      .setup-dialog::backdrop { background: #080909b3; }
+      .setup-dialog h2 { margin: 0 0 14px; font-size: 16px; }
+      .setup-options { display: grid; gap: 8px; }
+      .setup-choice { padding: 11px 13px; text-align: left; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); cursor: pointer; }
+      .setup-choice:hover { border-color: var(--green); }
+      .setup-cancel { margin-top: 14px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
       .backend-note { margin: 11px 0 0; color: #727875; font-size: 9px; line-height: 1.5; text-align: center; }
 
       .toast { position: fixed; z-index: 20; left: 50%; bottom: 24px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; padding: 12px 16px; border: 1px solid #3a403d; border-radius: 10px; background: #202422; color: #e5e9e5; font-size: 12px; box-shadow: 0 12px 38px #0008; transition: opacity .2s, transform .2s; }
@@ -160,7 +155,6 @@
       .caption-stage:fullscreen .caption-text { max-width: 1200px; font-size: min(var(--caption-size), 8vw); line-height: 1.35; font-weight: 500; }
 
       @media (max-width: 900px) {
-        .topbar { padding: 0 20px; }
         main { padding: 20px; }
         .workspace { grid-template-columns: 270px minmax(0, 1fr); gap: 14px; }
         .control-panel { padding: 19px; }
@@ -170,8 +164,8 @@
       }
 
       @media (max-width: 680px) {
-        .topbar { height: 56px; padding: 0 16px; }
         main { padding: 28px 18px; }
+        .section-row { flex-wrap: wrap; gap: 8px; padding-block: 8px; }
         .page-heading { margin-bottom: 22px; }
         .workspace { grid-template-columns: 1fr; }
         .caption-stage { min-height: 420px; }
@@ -190,24 +184,16 @@
   </head>
   <body>
     <div class="app-shell">
-      <header class="topbar">
-        <div class="brand" aria-label="Sermonizer home">
-          <span class="brand-name">sermonizer</span>
-        </div>
-        <div class="connection-state" id="connectionState"><span class="state-dot"></span><span id="connectionLabel">Ready to begin</span></div>
-      </header>
-
       <main>
         <div class="workspace">
           <aside class="control-panel" aria-labelledby="controlTitle">
+            <h1 class="brand-name">Sermonizer</h1>
             <h2 class="control-title" id="controlTitle">Settings</h2>
 
             <label class="field-label" for="audioSource">Audio input</label>
             <div class="select-wrap">
               <select id="audioSource" name="audioSource">
-                <option value="default">System default microphone</option>
-                <option value="external">External microphone</option>
-                <option value="mixer">Sound system feed</option>
+                <option value="">System default microphone</option>
               </select>
               <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
@@ -228,7 +214,10 @@
               <div class="translation-actions">
                 <button class="start-button" id="startButton" type="button">
                   <svg id="startIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 10 6-10 6V6Z" fill="currentColor"/></svg>
-                  <span id="startLabel">Start Sermonizer</span>
+                  <span class="button-copy"><span id="startLabel">Choose Model</span><span class="button-status" id="connectionLabel" aria-live="polite"></span></span>
+                </button>
+                <button class="icon-button" id="copyButton" type="button" aria-label="Copy full transcript" title="Copy full transcript" disabled>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8m-8 4h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </button>
                 <button class="icon-button" id="fullscreenButton" type="button" aria-label="Show translation fullscreen" title="Show translation fullscreen">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -246,14 +235,10 @@
                     <svg class="language-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     <span class="language-chip"><span>English</span><span>EN</span></span>
                   </div>
-                  <span class="preview-tag">PREVIEW</span>
+                  <span class="preview-tag" id="captionMode" hidden></span>
                 </div>
                 <div class="caption-content" aria-label="Recent translated phrases">
-                  <div class="caption-stream" id="captionStream" aria-live="off">
-                    <p class="caption-text" data-age="2">May the Lord guide us in every step.</p>
-                    <p class="caption-text" data-age="1">Let us listen with open hearts.</p>
-                    <p class="caption-text is-current" data-age="0">His word gives us strength and peace.</p>
-                  </div>
+                  <div class="caption-stream" id="captionStream" aria-live="off"></div>
                 </div>
               </div>
             </div>
@@ -262,6 +247,12 @@
       </main>
     </div>
 
+    <dialog class="setup-dialog" id="setupDialog" aria-labelledby="setupTitle">
+      <h2 id="setupTitle"></h2>
+      <div class="setup-options" id="setupOptions"></div>
+      <button type="button" class="setup-cancel" id="setupCancel">Cancel</button>
+    </dialog>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script>
@@ -269,18 +260,41 @@
       const stage = document.getElementById("captionStage");
       const captionStream = document.getElementById("captionStream");
       const toast = document.getElementById("toast");
+      const startButton = document.getElementById("startButton");
+      const startLabel = document.getElementById("startLabel");
+      const startIcon = document.querySelector("#startIcon path");
+      const connectionLabel = document.getElementById("connectionLabel");
+      const captionMode = document.getElementById("captionMode");
+      const audioSource = document.getElementById("audioSource");
+      const copyButton = document.getElementById("copyButton");
+      const setupDialog = document.getElementById("setupDialog");
+      const transcript = [];
+      const maxQueuedChunks = 6;
       let toastTimer;
-      let phraseTimer;
+      let session = null;
+      let hasStarted = false;
+      let serverConfig;
+      let selectedModel;
+      let selectedProfile;
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-      const previewPhrases = [
-        "May the Lord give us the grace to understand His word.",
-        "Let us carry this peace into our homes and our daily lives.",
-        "When we pray together, we remember that we are one family.",
-        "The Lord is near to everyone who calls upon Him.",
-        "Let your heart be patient, and trust in God's timing.",
-        "We give thanks for the blessings we receive each day."
-      ];
-      let phraseIndex = 0;
+
+      function saveText(text) {
+        if (!text?.trim()) return;
+        transcript.push({ text });
+        copyButton.disabled = false;
+      }
+
+      copyButton.addEventListener("click", async () => {
+        const text = [...transcript.map((entry) => entry.text), session?.draftCaption?.textContent]
+          .map((part) => part?.trim()).filter(Boolean).join("\n\n");
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast("Transcript copied");
+        } catch {
+          showToast("Could not copy the transcript. Check browser clipboard access.");
+        }
+      });
 
       function updateCaptionDepth() {
         const streamBounds = captionStream.getBoundingClientRect();
@@ -306,7 +320,7 @@
         }
       }
 
-      function pushCaptionChunk(text) {
+      function pushCaptionChunk(text, duration = 820) {
         const previous = [...captionStream.children];
         const oldPositions = new Map(previous.map((item) => [item, item.getBoundingClientRect()]));
         const chunk = document.createElement("p");
@@ -327,36 +341,22 @@
             const shift = before.top - after.top;
             line.animate(
               [{ transform: `translateY(${shift}px)` }, { transform: "translateY(0)" }],
-              { duration: 820, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+              { duration, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
             );
           } else {
             line.animate(
               [{ opacity: 0, transform: "translateY(18px)" }, { opacity: 1, transform: "translateY(0)" }],
-              { duration: 720, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+              { duration: Math.min(720, duration), easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
             );
           }
         });
 
         updateCaptionDepth();
-        window.setTimeout(updateCaptionDepth, 840);
+        window.setTimeout(updateCaptionDepth, duration + 20);
+        return chunk;
       }
 
-      function playPreview() {
-        if (phraseTimer || document.hidden) return;
-        phraseTimer = setInterval(() => {
-          pushCaptionChunk(previewPhrases[phraseIndex % previewPhrases.length]);
-          phraseIndex += 1;
-        }, 2400);
-      }
-
-      document.addEventListener("visibilitychange", () => {
-        if (document.hidden) {
-          clearInterval(phraseTimer);
-          phraseTimer = null;
-        } else playPreview();
-      });
       updateCaptionDepth();
-      playPreview();
 
       slider.addEventListener("input", () => {
         const size = Number(slider.value);
@@ -397,9 +397,424 @@
         fullscreenButton.title = active ? "Exit fullscreen" : "Show translation fullscreen";
       });
 
-      document.getElementById("startButton").addEventListener("click", () => {
-        showToast("The local AI backend is not connected yet. This is a frontend preview.");
+      async function refreshMicrophones() {
+        const selected = audioSource.value;
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        audioSource.options.length = 1;
+        for (const device of devices) {
+          if (device.kind === "audioinput" && device.deviceId && device.deviceId !== "default") {
+            audioSource.add(new Option(device.label || `Microphone ${audioSource.length}`, device.deviceId));
+          }
+        }
+        if ([...audioSource.options].some((option) => option.value === selected)) {
+          audioSource.value = selected;
+        }
+      }
+
+      function stopListening(message = "") {
+        if (!session) return;
+        const current = session;
+        session = null;
+        current.controller.abort();
+        clearTimeout(current.tokenRefresh);
+        clearTimeout(current.captionTimer);
+        if (current.azureRecognizer) current.azureRecognizer.close();
+        current.peer?.close();
+        saveText(current.draftCaption?.textContent);
+        captionStream.lastElementChild?.classList.add("is-current");
+        updateCaptionDepth();
+        stopCapture(current);
+        startLabel.textContent = "Start Sermonizer";
+        startIcon.setAttribute("d", "m9 6 10 6-10 6V6Z");
+        audioSource.disabled = false;
+        captionMode.hidden = true;
+        connectionLabel.textContent = message;
+      }
+
+      function stopCapture(current) {
+        current.stream?.getTracks().forEach((track) => track.stop());
+        if (current.capture) current.capture.port.onmessage = null;
+        current.context?.close().catch(() => {});
+        current.context = null;
+      }
+
+      function queueAudio(current, audio) {
+        if (session !== current || current.draining) return;
+        current.queue.push(audio);
+        if (current.queue.length >= maxQueuedChunks) {
+          current.draining = true;
+          stopCapture(current);
+          captionMode.textContent = "FINISHING";
+          connectionLabel.textContent = "Microphone paused · finishing queued audio";
+        } else if (current.busy && current.queue.length > 1) {
+          connectionLabel.textContent = `Catching up · ${current.queue.length} chunks waiting`;
+        }
+        void translateAudio(current);
+      }
+
+      async function translateAudio(current) {
+        if (session !== current) return;
+        if (current.busy || !current.queue.length) return;
+        current.busy = true;
+        const audio = current.queue.shift();
+        if (!current.draining) {
+          connectionLabel.textContent = current.queue.length
+            ? `Catching up · ${current.queue.length} chunks waiting`
+            : current.hasResponse ? "Translating…" : "Starting local models…";
+        }
+        try {
+          let response;
+          do {
+            response = await fetch("/api/translate", {
+              method: "POST",
+              headers: { "Content-Type": "application/octet-stream" },
+              body: audio,
+              signal: current.controller.signal,
+            });
+            if (session !== current) return;
+            if (response.status === 429) {
+              if (!current.draining) connectionLabel.textContent = "Waiting for local models…";
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+          } while (response.status === 429 && session === current);
+          if (session !== current) return;
+          const result = await response.json();
+          if (session !== current) return;
+          if (!response.ok) throw new Error(result.error);
+          current.hasResponse = true;
+          if (result.text) {
+            saveText(result.text);
+            pushCaptionChunk(result.text);
+          }
+          if (!current.draining && !current.queue.length) connectionLabel.textContent = "Listening";
+        } catch (error) {
+          if (session === current) {
+            stopListening("Live translation stopped");
+            showToast(error.message || "Could not reach the local translator.");
+          }
+        } finally {
+          current.busy = false;
+          if (session === current) {
+            if (current.queue.length) void translateAudio(current);
+            else if (current.draining) stopListening("Caught up · click Start to resume");
+          }
+        }
+      }
+
+      function showLive(label = "LIVE") {
+        hasStarted = true;
+        captionStream.replaceChildren();
+        captionMode.hidden = false;
+        captionMode.textContent = label;
+        connectionLabel.textContent = "Listening";
+      }
+
+      async function fetchAzureToken(current) {
+        const response = await fetch("/api/azure-token", {
+          method: "POST",
+          signal: current.controller.signal,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        return result;
+      }
+
+      async function startAzure(current, stream) {
+        connectionLabel.textContent = "Connecting to Azure…";
+        if (!window.SpeechSDK) {
+          await new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = "https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@1.53.0/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js";
+            script.onload = resolve;
+            script.onerror = () => {
+              script.remove();
+              reject(new Error("Could not load the Azure Speech SDK. Check your internet connection."));
+            };
+            document.head.append(script);
+          });
+        }
+        if (session !== current) return;
+        const { token, region } = await fetchAzureToken(current);
+        if (session !== current) return;
+        const sdk = window.SpeechSDK;
+        const config = sdk.SpeechTranslationConfig.fromAuthorizationToken(token, region);
+        config.speechRecognitionLanguage = "ar-EG";
+        config.addTargetLanguage("en");
+        const recognizer = new sdk.TranslationRecognizer(config, sdk.AudioConfig.fromStreamInput(stream));
+        current.azureRecognizer = recognizer;
+
+        function updateAzureCaption(result, final) {
+          if (session !== current) return;
+          const text = result.translations?.get("en")?.trim();
+          const draft = current.draftCaption;
+          if (!text && !final) return;
+          if (draft?.isConnected) {
+            if (text) draft.textContent = text;
+            else {
+              draft.remove();
+              captionStream.lastElementChild?.classList.add("is-current");
+            }
+            updateCaptionDepth();
+          } else if (text) current.draftCaption = pushCaptionChunk(text);
+          if (final) {
+            saveText(text);
+            current.draftCaption = null;
+          } else if (text) copyButton.disabled = false;
+        }
+
+        recognizer.recognizing = (_, event) => updateAzureCaption(event.result, false);
+        recognizer.recognized = (_, event) => updateAzureCaption(event.result, true);
+        recognizer.canceled = (_, event) => {
+          if (session !== current) return;
+          stopListening("Azure translation stopped");
+          if (event.reason === sdk.CancellationReason.Error) {
+            showToast(`Azure Speech error (${event.errorCode}). Check your region, network, and quota.`);
+          }
+        };
+        recognizer.sessionStopped = () => {
+          if (session === current) stopListening("Azure translation stopped");
+        };
+
+        async function refreshToken() {
+          try {
+            const renewed = await fetchAzureToken(current);
+            if (session !== current) return;
+            recognizer.authorizationToken = renewed.token;
+            current.tokenRefresh = setTimeout(refreshToken, 8 * 60 * 1000);
+          } catch (error) {
+            if (session !== current) return;
+            stopListening("Azure translation stopped");
+            showToast(error.message);
+          }
+        }
+
+        showLive("AZURE LIVE");
+        await new Promise((resolve, reject) => {
+          recognizer.startContinuousRecognitionAsync(resolve, () => reject(new Error("Could not start Azure Speech.")));
+        });
+        if (session !== current) return;
+        current.tokenRefresh = setTimeout(refreshToken, 8 * 60 * 1000);
+      }
+
+      async function startOpenAI(current, stream) {
+        if (!window.RTCPeerConnection) throw new Error("This browser does not support WebRTC.");
+        connectionLabel.textContent = "Connecting to OpenAI…";
+        const peer = new RTCPeerConnection();
+        current.peer = peer;
+        peer.addTrack(stream.getAudioTracks()[0], stream);
+        const events = peer.createDataChannel("oai-events");
+        let pending = "";
+        let liveCaption = null;
+        const history = { text: "" };
+
+        function renderCaption(text) {
+          if (liveCaption?.isConnected) liveCaption.textContent = text;
+          else liveCaption = pushCaptionChunk(text, 300);
+          updateCaptionDepth();
+        }
+
+        function paintCaptions() {
+          current.captionTimer = null;
+          if (session !== current || !pending) return;
+          const sentence = pending.match(/^.+?[.!?](?=\s)/s)?.[0];
+          let end = sentence?.length || 0;
+          if ((!end || end > 108) && pending.length > 108) {
+            const space = pending.lastIndexOf(" ", 108);
+            end = space >= 45 ? space : 108;
+          }
+          if (!end) {
+            renderCaption(pending);
+            return;
+          }
+          renderCaption(pending.slice(0, end));
+          pending = pending.slice(end).trimStart();
+          liveCaption = null;
+          const gap = pending.length > 250 ? 40 : pending.length > 108 ? 90 : 170;
+          current.captionTimer = setTimeout(paintCaptions, gap);
+        }
+
+        events.addEventListener("message", ({ data }) => {
+          if (session !== current) return;
+          const event = JSON.parse(data);
+          if (event.type === "error" || event.type === "session.closed") {
+            stopListening("OpenAI translation stopped");
+            if (event.type === "error") showToast(event.error?.message || "OpenAI translation stopped.");
+            return;
+          }
+          if (event.type !== "session.output_transcript.delta" || typeof event.delta !== "string" || !event.delta) return;
+          if (!history.text) transcript.push(history);
+          history.text += event.delta;
+          copyButton.disabled = false;
+          pending = (pending + event.delta).trimStart();
+          if (!current.captionTimer) paintCaptions();
+        });
+        events.addEventListener("open", () => {
+          if (session === current) connectionLabel.textContent = "Listening";
+        });
+        events.addEventListener("close", () => {
+          if (session === current) stopListening("OpenAI translation stopped");
+        });
+        peer.addEventListener("connectionstatechange", () => {
+          if (session === current && peer.connectionState === "failed") {
+            stopListening("OpenAI connection lost");
+            showToast("Check your internet connection and click Start to reconnect.");
+          }
+        });
+
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        const answer = await fetch("/api/openai-session", {
+          method: "POST",
+          headers: { ...openaiSelection(), "Content-Type": "application/sdp" },
+          body: offer.sdp,
+          signal: current.controller.signal,
+        });
+        if (!answer.ok) throw new Error((await answer.json()).error);
+        const sdp = await answer.text();
+        if (session !== current) return;
+        showLive("OPENAI LIVE");
+        connectionLabel.textContent = "Connecting to OpenAI…";
+        await peer.setRemoteDescription({ type: "answer", sdp });
+      }
+
+      async function readServerConfig() {
+        const response = await fetch("/api/status");
+        if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) {
+          throw new Error("Start the local backend with serve_live.py and open its localhost address.");
+        }
+        serverConfig = await response.json();
+        return serverConfig;
+      }
+
+      function openaiSelection() {
+        return { "X-Sermonizer-Model": selectedModel, "X-Sermonizer-Profile": selectedProfile };
+      }
+
+      function chooseOption(title, options, onChoose) {
+        document.getElementById("setupTitle").textContent = title;
+        const list = document.getElementById("setupOptions");
+        list.replaceChildren();
+        for (const [value, label] of Object.entries(options)) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "setup-choice";
+          button.textContent = label;
+          button.addEventListener("click", () => {
+            setupDialog.close();
+            void onChoose(value);
+          });
+          list.append(button);
+        }
+        setupDialog.showModal();
+      }
+
+      async function connectOpenAI(profile) {
+        selectedProfile = profile;
+        startButton.disabled = true;
+        startLabel.textContent = "Connecting API…";
+        connectionLabel.textContent = "";
+        try {
+          const response = await fetch("/api/openai-connect", { method: "POST", headers: openaiSelection() });
+          const result = await response.json();
+          if (!response.ok || !result.connected) throw new Error(result.error || "Could not connect the API.");
+          startLabel.textContent = "Start Sermonizer";
+        } catch (error) {
+          selectedProfile = null;
+          startLabel.textContent = "Connect API";
+          showToast(error.message);
+        } finally {
+          startButton.disabled = false;
+        }
+      }
+
+      document.getElementById("setupCancel").addEventListener("click", () => setupDialog.close());
+      void readServerConfig().then(({ provider }) => {
+        if (provider !== "openai" && !session) startLabel.textContent = "Start Sermonizer";
+      }).catch(() => {});
+
+      startButton.addEventListener("click", async () => {
+        if (session) {
+          stopListening();
+          return;
+        }
+        let config;
+        try {
+          config = serverConfig || await readServerConfig();
+        } catch (error) {
+          showToast(error.message);
+          return;
+        }
+        const { provider, chunk_samples: chunkSamples } = config;
+        if (provider === "openai" && !selectedModel) {
+          chooseOption("Choose Model", config.models, (model) => {
+            selectedModel = model;
+            startLabel.textContent = "Connect API";
+          });
+          return;
+        }
+        if (provider === "openai" && !selectedProfile) {
+          chooseOption("Connect API", config.profiles, connectOpenAI);
+          return;
+        }
+        if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
+          showToast("Open Sermonizer on localhost in a browser with microphone access.");
+          return;
+        }
+        const current = { controller: new AbortController(), busy: false, queue: [] };
+        session = current;
+        startLabel.textContent = "Stop";
+        startIcon.setAttribute("d", "M6 6h12v12H6z");
+        audioSource.disabled = true;
+        connectionLabel.textContent = "Connecting…";
+        try {
+          if (provider !== "azure" && provider !== "openai" && (!Number.isInteger(chunkSamples) || chunkSamples < 32000 || chunkSamples > 96000)) {
+            throw new Error("Restart the local backend and reload the page to use the new audio settings.");
+          }
+          if (session !== current) return;
+          const audio = audioSource.value ? { deviceId: { exact: audioSource.value } } : true;
+          const stream = await navigator.mediaDevices.getUserMedia({ audio });
+          if (session !== current) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
+          current.stream = stream;
+          stream.getAudioTracks()[0].addEventListener("ended", () => {
+            if (session === current) stopListening("Microphone disconnected");
+          });
+          void refreshMicrophones().catch(() => {});
+          if (provider === "openai") {
+            await startOpenAI(current, stream);
+            return;
+          }
+          if (provider === "azure") {
+            await startAzure(current, stream);
+            return;
+          }
+          const context = new AudioContext({ sampleRate: 16000 });
+          current.context = context;
+          await context.audioWorklet.addModule("/audio-capture.js");
+          await context.resume();
+          if (session !== current) return;
+          const source = context.createMediaStreamSource(stream);
+          current.capture = new AudioWorkletNode(context, "caption-audio-capture", {
+            processorOptions: { chunkSamples },
+          });
+          current.capture.port.onmessage = (event) => queueAudio(current, event.data);
+          source.connect(current.capture);
+          current.capture.connect(context.destination);
+          showLive();
+        } catch (error) {
+          if (session !== current) return;
+          stopListening(hasStarted ? "Live translation stopped" : "Ready to begin");
+          showToast(error.name === "NotAllowedError" ? "Allow microphone access to start." : error.message);
+        }
       });
+
+      if (navigator.mediaDevices) {
+        void refreshMicrophones().catch(() => {});
+        navigator.mediaDevices.addEventListener("devicechange", () => void refreshMicrophones().catch(() => {}));
+      }
+      window.addEventListener("pagehide", () => stopListening());
 
       function showToast(message) {
         toast.textContent = message;

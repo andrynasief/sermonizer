@@ -3,3 +3,12 @@ AIREADME.md
 /.agents
 /.codex
 /.impeccable
+.venv-mlx/
+key.txt
+/.secrets/
+
+.DS_Store
+/Icon[[:cntrl:]]
+__pycache__/
+*.py[cod]
+/samples/
