@@ -115,7 +115,12 @@
         font-size: 11px; cursor: pointer;
       }
       .select-chevron { position: absolute; top: 14px; right: 13px; pointer-events: none; color: #8a918d; }
-      .input-hint { margin: 9px 0 0; color: #737976; font-size: 10px; line-height: 1.5; }
+      .audio-waveform { display: flex; align-items: center; gap: 3px; height: 34px; margin-top: 7px; padding: 4px 2px; }
+      .audio-waveform span {
+        flex: 1; min-width: 0; height: 100%; border-radius: 2px;
+        background: var(--green); opacity: .32; transform: scaleY(.075);
+        transition: transform 75ms ease-out, opacity 75ms ease-out;
+      }
 
       .size-readout { color: #a7adaa; font-size: 10px; font-variant-numeric: tabular-nums; }
       input[type="range"] { width: 100%; height: 18px; margin: 4px 0 0; accent-color: #b5d1bd; cursor: pointer; }
@@ -195,9 +200,11 @@
             <div class="select-wrap">
               <select id="audioSource" name="audioSource" disabled>
                 <option value="">System default microphone</option>
+                <option value="system-audio">System audio (BlackHole)</option>
               </select>
               <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
+            <div class="audio-waveform" id="audioWaveform" role="img" aria-label="Audio input level"></div>
 
             <div class="control-divider"></div>
 
@@ -268,13 +275,19 @@
       const connectionLabel = document.getElementById("connectionLabel");
       const captionMode = document.getElementById("captionMode");
       const audioSource = document.getElementById("audioSource");
+      const audioWaveform = document.getElementById("audioWaveform");
+      const audioBars = Array.from({ length: 25 }, () => document.createElement("span"));
+      audioWaveform.append(...audioBars);
       const copyButton = document.getElementById("copyButton");
       const setupDialog = document.getElementById("setupDialog");
       const signOutButton = document.getElementById("signOutButton");
+      const systemAudioOption = "system-audio";
+      const loopbackDevice = /blackhole/i;
       const transcript = [];
       const maxQueuedChunks = 6;
       let toastTimer;
       let session = null;
+      let audioPreview = null;
       let hasStarted = false;
       let serverConfig;
       let selectedModel;
@@ -403,9 +416,9 @@
       });
 
       async function refreshMicrophones() {
-        const selected = audioSource.value;
         const devices = await navigator.mediaDevices.enumerateDevices();
-        audioSource.options.length = 1;
+        const selected = audioSource.value;
+        audioSource.options.length = 2;
         for (const device of devices) {
           if (device.kind === "audioinput" && device.deviceId && device.deviceId !== "default") {
             audioSource.add(new Option(device.label || `Microphone ${audioSource.length}`, device.deviceId));
@@ -414,6 +427,39 @@
         if ([...audioSource.options].some((option) => option.value === selected)) {
           audioSource.value = selected;
         }
+      }
+
+      async function captureSettings(current, selected) {
+        if (!selected) return true;
+        let devices = await navigator.mediaDevices.enumerateDevices();
+        if (selected === systemAudioOption && !devices.some((device) => device.kind === "audioinput" && device.label)) {
+          // Browsers can hide input names until the site has microphone permission.
+          if (audioPreview !== current) return null;
+          const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          try {
+            if (audioPreview !== current) return null;
+            devices = await navigator.mediaDevices.enumerateDevices();
+          } finally {
+            permissionStream.getTracks().forEach((track) => track.stop());
+          }
+        }
+
+        const inputs = devices.filter((device) => device.kind === "audioinput");
+        const device = selected === systemAudioOption
+          ? inputs.find((input) => input.deviceId !== "default" && /^BlackHole 2ch\b/i.test(input.label))
+            || inputs.find((input) => input.deviceId !== "default" && loopbackDevice.test(input.label))
+          : inputs.find((input) => input.deviceId === selected);
+
+        if (!device && selected === systemAudioOption) {
+          throw new Error("BlackHole input not found. Install BlackHole and reopen your browser.");
+        }
+        const settings = { deviceId: { exact: device?.deviceId || selected } };
+        if (device && loopbackDevice.test(device.label)) {
+          settings.echoCancellation = false;
+          settings.noiseSuppression = false;
+          settings.autoGainControl = false;
+        }
+        return settings;
       }
 
       function stopListening(message = "") {
@@ -441,6 +487,101 @@
         if (current.capture) current.capture.port.onmessage = null;
         current.context?.close().catch(() => {});
         current.context = null;
+      }
+
+      function stopAudioPreview() {
+        const preview = audioPreview;
+        audioPreview = null;
+        if (!preview) return;
+        clearInterval(preview.signalTimer);
+        preview.signalContext?.close().catch(() => {});
+        preview.stream?.getTracks().forEach((track) => track.stop());
+        resetAudioWaveform();
+      }
+
+      function ensureAudioPreview() {
+        const selected = audioSource.value;
+        if (audioPreview?.selected === selected) return audioPreview.ready;
+        stopAudioPreview();
+        const preview = { selected };
+        audioPreview = preview;
+        preview.ready = (async () => {
+          try {
+            if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
+              throw new Error("Open Sermonizer on localhost in a browser with audio input access.");
+            }
+            const audio = await captureSettings(preview, selected);
+            if (audioPreview !== preview || !audio) return null;
+            const stream = await navigator.mediaDevices.getUserMedia({ audio });
+            if (audioPreview !== preview) {
+              stream.getTracks().forEach((track) => track.stop());
+              return null;
+            }
+            preview.stream = stream;
+            stream.getAudioTracks()[0].addEventListener("ended", () => {
+              if (audioPreview !== preview) return;
+              stopListening("Audio input disconnected");
+              stopAudioPreview();
+            });
+            void monitorAudioLevel(preview);
+            void refreshMicrophones().catch(() => {});
+            return stream;
+          } catch (error) {
+            if (audioPreview !== preview) return null;
+            stopAudioPreview();
+            throw error;
+          }
+        })();
+        return preview.ready;
+      }
+
+      function previewSelectedInput() {
+        void ensureAudioPreview().catch((error) => {
+          if (!session) showToast(error.name === "NotAllowedError"
+            ? "Allow microphone access to preview your audio input."
+            : error.message);
+        });
+      }
+
+      function resetAudioWaveform() {
+        for (const bar of audioBars) bar.removeAttribute("style");
+        audioWaveform.setAttribute("aria-label", "Audio input level");
+      }
+
+      async function monitorAudioLevel(current) {
+        try {
+          const context = new AudioContext();
+          current.signalContext = context;
+          const source = context.createMediaStreamSource(current.stream);
+          const analyser = context.createAnalyser();
+          analyser.fftSize = 4096;
+          const mute = context.createGain();
+          mute.gain.value = 0;
+          source.connect(analyser);
+          analyser.connect(mute).connect(context.destination);
+          await context.resume();
+          if (audioPreview !== current) return;
+          const samples = new Float32Array(analyser.fftSize);
+          const levels = audioBars.map(() => 0);
+          current.signalTimer = setInterval(() => {
+            analyser.getFloatTimeDomainData(samples);
+            let peak = 0;
+            for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+            levels.shift();
+            levels.push(Math.min(1, Math.sqrt(Math.max(0, peak - .002) * 3.5)));
+            audioBars.forEach((bar, index) => {
+              const level = levels[index];
+              bar.style.transform = `scaleY(${.075 + .925 * level})`;
+              bar.style.opacity = String(.32 + .68 * level);
+            });
+            const label = levels.some((level) => level > 0)
+              ? "Audio input level: sound detected"
+              : "Audio input level: quiet";
+            if (audioWaveform.getAttribute("aria-label") !== label) audioWaveform.setAttribute("aria-label", label);
+          }, 60);
+        } catch {
+          if (audioPreview === current) resetAudioWaveform();
+        }
       }
 
       function queueAudio(current, audio) {
@@ -721,6 +862,7 @@
           audioSource.disabled = false;
           fullscreenButton.disabled = false;
           startLabel.textContent = result.provider === "openai" ? "Choose Model" : "Start Sermonizer";
+          previewSelectedInput();
         } catch (error) {
           if (firebase) await firebase.sdk.signOut(firebase.auth).catch(() => {});
           else firebaseSetup = null;
@@ -743,6 +885,7 @@
         selectedModel = null;
         selectedProfile = null;
         stopListening();
+        stopAudioPreview();
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
         if (setupDialog.open) setupDialog.close();
         transcript.length = 0;
@@ -861,17 +1004,12 @@
             throw new Error("Restart the local backend and reload the page to use the new audio settings.");
           }
           if (session !== current) return;
-          const audio = audioSource.value ? { deviceId: { exact: audioSource.value } } : true;
-          const stream = await navigator.mediaDevices.getUserMedia({ audio });
-          if (session !== current) {
-            stream.getTracks().forEach((track) => track.stop());
-            return;
-          }
+          const input = await ensureAudioPreview();
+          if (session !== current) return;
+          if (!input || input.getAudioTracks()[0]?.readyState !== "live") throw new Error("Audio input disconnected.");
+          // The translation provider owns this copy. The preview keeps its original track.
+          const stream = new MediaStream([input.getAudioTracks()[0].clone()]);
           current.stream = stream;
-          stream.getAudioTracks()[0].addEventListener("ended", () => {
-            if (session === current) stopListening("Microphone disconnected");
-          });
-          void refreshMicrophones().catch(() => {});
           if (provider === "openai") {
             await startOpenAI(current, stream);
             return;
@@ -904,7 +1042,16 @@
         void refreshMicrophones().catch(() => {});
         navigator.mediaDevices.addEventListener("devicechange", () => void refreshMicrophones().catch(() => {}));
       }
-      window.addEventListener("pagehide", () => stopListening());
+      audioSource.addEventListener("change", () => {
+        if (authUser && !session) previewSelectedInput();
+      });
+      window.addEventListener("pagehide", () => {
+        stopListening();
+        stopAudioPreview();
+      });
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted && authUser) previewSelectedInput();
+      });
 
       function showToast(message) {
         toast.textContent = message;
