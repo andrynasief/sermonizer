@@ -14,6 +14,7 @@ async function run(path, claims = user, sdp = "v=0\r\n", token = "Bearer test") 
     if (!claims) throw Error();
     return claims;
   }, async (url, options) => {
+    assert.equal(options.redirect, "manual");
     res.calls.push(options.headers.Authorization);
     return url.endsWith("/calls") ? new Response("answer") : Response.json({value: "temporary"});
   });

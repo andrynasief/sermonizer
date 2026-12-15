@@ -35,8 +35,9 @@ exports.handle = async function (req, res, config, verify, send = fetch) {
       new TextDecoder().decode(req.rawBody.subarray(0, 5)) !== "v=0\r\n")) {
     return fail(400, "Invalid browser audio session.");
   }
+  // Workers supports manual redirects. Reject 3xx via response.ok without forwarding credentials.
   const post = (path, key, type, body) => send(base + path, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(15000),
     headers: {Authorization: "Bearer " + key, "Content-Type": type}, body,
   });
   const rejected = status => fail(502, status === 429 ? "Check OpenAI credits and usage limits." :
