@@ -115,12 +115,9 @@
         font-size: 11px; cursor: pointer;
       }
       .select-chevron { position: absolute; top: 14px; right: 13px; pointer-events: none; color: #8a918d; }
-      .audio-waveform { display: flex; align-items: center; gap: 3px; height: 34px; margin-top: 7px; padding: 4px 2px; }
-      .audio-waveform span {
-        flex: 1; min-width: 0; height: 100%; border-radius: 2px;
-        background: var(--green); opacity: .32; transform: scaleY(.075);
-        transition: transform 75ms ease-out, opacity 75ms ease-out;
-      }
+      .audio-meter { display: flex; gap: 2px; width: 100%; height: 8px; margin-top: 10px; }
+      .audio-meter span { flex: 1; min-width: 0; border-radius: 1px; background: #2d3331; transition: background 70ms ease-out; }
+      .audio-meter span.is-lit { background: var(--green); }
 
       .size-readout { color: #a7adaa; font-size: 10px; font-variant-numeric: tabular-nums; }
       input[type="range"] { width: 100%; height: 18px; margin: 4px 0 0; accent-color: #b5d1bd; cursor: pointer; }
@@ -204,7 +201,7 @@
               </select>
               <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
-            <div class="audio-waveform" id="audioWaveform" role="img" aria-label="Audio input level"></div>
+            <div class="audio-meter" id="audioMeter" role="meter" aria-label="Audio input level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
 
             <div class="control-divider"></div>
 
@@ -275,9 +272,10 @@
       const connectionLabel = document.getElementById("connectionLabel");
       const captionMode = document.getElementById("captionMode");
       const audioSource = document.getElementById("audioSource");
-      const audioWaveform = document.getElementById("audioWaveform");
-      const audioBars = Array.from({ length: 25 }, () => document.createElement("span"));
-      audioWaveform.append(...audioBars);
+      const audioMeter = document.getElementById("audioMeter");
+      const audioSegments = Array.from({ length: 40 }, () => document.createElement("span"));
+      audioMeter.append(...audioSegments);
+      let litSegments = 0;
       const copyButton = document.getElementById("copyButton");
       const setupDialog = document.getElementById("setupDialog");
       const signOutButton = document.getElementById("signOutButton");
@@ -496,7 +494,7 @@
         clearInterval(preview.signalTimer);
         preview.signalContext?.close().catch(() => {});
         preview.stream?.getTracks().forEach((track) => track.stop());
-        resetAudioWaveform();
+        setAudioMeter(0);
       }
 
       function ensureAudioPreview() {
@@ -543,9 +541,14 @@
         });
       }
 
-      function resetAudioWaveform() {
-        for (const bar of audioBars) bar.removeAttribute("style");
-        audioWaveform.setAttribute("aria-label", "Audio input level");
+      function setAudioMeter(level) {
+        const next = Math.round(level * audioSegments.length);
+        if (next === litSegments) return;
+        for (let index = Math.min(next, litSegments); index < Math.max(next, litSegments); index += 1) {
+          audioSegments[index].classList.toggle("is-lit", index < next);
+        }
+        litSegments = next;
+        audioMeter.setAttribute("aria-valuenow", String(Math.round(100 * next / audioSegments.length)));
       }
 
       async function monitorAudioLevel(current) {
@@ -562,25 +565,19 @@
           await context.resume();
           if (audioPreview !== current) return;
           const samples = new Float32Array(analyser.fftSize);
-          const levels = audioBars.map(() => 0);
+          let displayedLevel = 0;
           current.signalTimer = setInterval(() => {
             analyser.getFloatTimeDomainData(samples);
-            let peak = 0;
-            for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
-            levels.shift();
-            levels.push(Math.min(1, Math.sqrt(Math.max(0, peak - .002) * 3.5)));
-            audioBars.forEach((bar, index) => {
-              const level = levels[index];
-              bar.style.transform = `scaleY(${.075 + .925 * level})`;
-              bar.style.opacity = String(.32 + .68 * level);
-            });
-            const label = levels.some((level) => level > 0)
-              ? "Audio input level: sound detected"
-              : "Audio input level: quiet";
-            if (audioWaveform.getAttribute("aria-label") !== label) audioWaveform.setAttribute("aria-label", label);
+            let energy = 0;
+            for (const sample of samples) energy += sample * sample;
+            // Measure average loudness in dBFS so quiet speech still uses several segments.
+            const decibels = 10 * Math.log10(energy / samples.length);
+            const level = Math.max(0, Math.min(1, (decibels + 62) / 56));
+            displayedLevel = Math.max(level, displayedLevel * .76);
+            setAudioMeter(displayedLevel);
           }, 60);
         } catch {
-          if (audioPreview === current) resetAudioWaveform();
+          if (audioPreview === current) setAudioMeter(0);
         }
       }
 
