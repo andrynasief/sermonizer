@@ -6,5 +6,6 @@
   - ``andry.nasief@gmail.com``
   - ``stphilopater.stmina@gmail.com``
   - ``davidgobran7@gmail.com``
+  - ``spsmdevs@gmail.com``
 
 > Mac audio → BlackHole 2ch (download) → Browser → OpenAI → English captions
