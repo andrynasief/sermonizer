@@ -140,6 +140,7 @@
       .setup-choice { padding: 11px 13px; text-align: left; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); cursor: pointer; }
       .setup-choice:hover { border-color: var(--green); }
       .setup-cancel { margin-top: 14px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+      .sign-out { align-self: start; margin-top: 20px; padding: 0; font-size: 11px; }
       .backend-note { margin: 11px 0 0; color: #727875; font-size: 9px; line-height: 1.5; text-align: center; }
 
       .toast { position: fixed; z-index: 20; left: 50%; bottom: 24px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; padding: 12px 16px; border: 1px solid #3a403d; border-radius: 10px; background: #202422; color: #e5e9e5; font-size: 12px; box-shadow: 0 12px 38px #0008; transition: opacity .2s, transform .2s; }
@@ -192,7 +193,7 @@
 
             <label class="field-label" for="audioSource">Audio input</label>
             <div class="select-wrap">
-              <select id="audioSource" name="audioSource">
+              <select id="audioSource" name="audioSource" disabled>
                 <option value="">System default microphone</option>
               </select>
               <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -201,9 +202,10 @@
             <div class="control-divider"></div>
 
             <label class="field-label" for="textSize">Text size <span class="size-readout" id="sizeReadout">42 px</span></label>
-            <input id="textSize" type="range" min="28" max="64" step="2" value="42" aria-label="Caption text size" />
+            <input id="textSize" type="range" min="28" max="64" step="2" value="42" aria-label="Caption text size" disabled />
             <div class="range-ends"><span>Smaller</span><span>Larger</span></div>
             <div class="size-preview" id="sizePreview">Aa</div>
+            <button class="setup-cancel sign-out" id="signOutButton" type="button" hidden>Sign out</button>
           </aside>
 
           <section class="translation-column" aria-labelledby="translationLabel">
@@ -214,12 +216,12 @@
               <div class="translation-actions">
                 <button class="start-button" id="startButton" type="button">
                   <svg id="startIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 10 6-10 6V6Z" fill="currentColor"/></svg>
-                  <span class="button-copy"><span id="startLabel">Choose Model</span><span class="button-status" id="connectionLabel" aria-live="polite"></span></span>
+                  <span class="button-copy"><span id="startLabel">Authorize</span><span class="button-status" id="connectionLabel" aria-live="polite"></span></span>
                 </button>
                 <button class="icon-button" id="copyButton" type="button" aria-label="Copy full transcript" title="Copy full transcript" disabled>
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8m-8 4h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </button>
-                <button class="icon-button" id="fullscreenButton" type="button" aria-label="Show translation fullscreen" title="Show translation fullscreen">
+                <button class="icon-button" id="fullscreenButton" type="button" aria-label="Show translation fullscreen" title="Show translation fullscreen" disabled>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </button>
               </div>
@@ -268,6 +270,7 @@
       const audioSource = document.getElementById("audioSource");
       const copyButton = document.getElementById("copyButton");
       const setupDialog = document.getElementById("setupDialog");
+      const signOutButton = document.getElementById("signOutButton");
       const transcript = [];
       const maxQueuedChunks = 6;
       let toastTimer;
@@ -276,6 +279,8 @@
       let serverConfig;
       let selectedModel;
       let selectedProfile;
+      let authUser;
+      let firebaseSetup;
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
       function saveText(text) {
@@ -465,7 +470,7 @@
         try {
           let response;
           do {
-            response = await fetch("/api/translate", {
+            response = await authorizedFetch("/api/translate", {
               method: "POST",
               headers: { "Content-Type": "application/octet-stream" },
               body: audio,
@@ -510,7 +515,7 @@
       }
 
       async function fetchAzureToken(current) {
-        const response = await fetch("/api/azure-token", {
+        const response = await authorizedFetch("/api/azure-token", {
           method: "POST",
           signal: current.controller.signal,
         });
@@ -663,7 +668,7 @@
 
         const offer = await peer.createOffer();
         await peer.setLocalDescription(offer);
-        const answer = await fetch("/api/openai-session", {
+        const answer = await authorizedFetch("/api/openai-session", {
           method: "POST",
           headers: { ...openaiSelection(), "Content-Type": "application/sdp" },
           body: offer.sdp,
@@ -677,13 +682,97 @@
         await peer.setRemoteDescription({ type: "answer", sdp });
       }
 
-      async function readServerConfig() {
+      async function setupFirebase() {
         const response = await fetch("/api/status");
         if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) {
           throw new Error("Start the local backend with serve_live.py and open its localhost address.");
         }
-        serverConfig = await response.json();
-        return serverConfig;
+        const { firebase } = await response.json();
+        if (!firebase) throw new Error("Set up .secrets/firebase.json, then restart the server.");
+        const [{ initializeApp }, sdk] = await Promise.all([
+          import("https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js"),
+          import("https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js"),
+        ]);
+        const auth = sdk.initializeAuth(initializeApp(firebase), {
+          persistence: sdk.inMemoryPersistence,
+          popupRedirectResolver: sdk.browserPopupRedirectResolver,
+        });
+        return { auth, sdk };
+      }
+
+      async function authorize() {
+        startButton.disabled = true;
+        connectionLabel.textContent = "Signing in…";
+        let firebase;
+        try {
+          firebase = await (firebaseSetup ??= setupFirebase());
+          const provider = new firebase.sdk.GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: "select_account" });
+          const { user } = await firebase.sdk.signInWithPopup(firebase.auth, provider);
+          const response = await fetch("/api/authorize", {
+            method: "POST", headers: { Authorization: `Bearer ${await user.getIdToken()}` },
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error);
+          authUser = user;
+          serverConfig = result;
+          signOutButton.hidden = false;
+          slider.disabled = false;
+          audioSource.disabled = false;
+          fullscreenButton.disabled = false;
+          startLabel.textContent = result.provider === "openai" ? "Choose Model" : "Start Sermonizer";
+        } catch (error) {
+          if (firebase) await firebase.sdk.signOut(firebase.auth).catch(() => {});
+          else firebaseSetup = null;
+          const signInErrors = {
+            "auth/configuration-not-found": "Open Firebase → Authentication → Get started, then enable Google sign-in.",
+            "auth/operation-not-allowed": "Enable Google under Firebase Authentication → Sign-in method.",
+            "auth/unauthorized-domain": "Add localhost to Firebase Authentication → Settings → Authorized domains.",
+            "auth/popup-blocked": "Allow pop-ups for Sermonizer, then click Authorize again.",
+          };
+          showToast(signInErrors[error.code] || error.message);
+        } finally {
+          startButton.disabled = false;
+          connectionLabel.textContent = "";
+        }
+      }
+
+      async function signOut() {
+        authUser = null;
+        serverConfig = null;
+        selectedModel = null;
+        selectedProfile = null;
+        stopListening();
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        if (setupDialog.open) setupDialog.close();
+        transcript.length = 0;
+        captionStream.replaceChildren();
+        startLabel.textContent = "Authorize";
+        connectionLabel.textContent = "";
+        signOutButton.hidden = true;
+        slider.disabled = true;
+        audioSource.disabled = true;
+        fullscreenButton.disabled = true;
+        copyButton.disabled = true;
+        const { auth, sdk } = await firebaseSetup;
+        await sdk.signOut(auth);
+      }
+
+      async function authorizedFetch(path, options) {
+        const user = authUser;
+        if (!user) throw new Error("Authorize before using Sermonizer.");
+        const token = await user.getIdToken();
+        if (user !== authUser) throw new Error("Your sign-in ended.");
+        const response = await fetch(path, {
+          ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` },
+        });
+        if ((response.status === 401 || response.status === 403) && user === authUser) {
+          const result = await response.json();
+          await signOut().catch(() => {});
+          showToast(result.error || "Sign in again to continue.");
+          throw new Error(result.error || "Sign in again to continue.");
+        }
+        return response;
       }
 
       function openaiSelection() {
@@ -709,16 +798,19 @@
       }
 
       async function connectOpenAI(profile) {
+        const user = authUser;
         selectedProfile = profile;
         startButton.disabled = true;
         startLabel.textContent = "Connecting API…";
         connectionLabel.textContent = "";
         try {
-          const response = await fetch("/api/openai-connect", { method: "POST", headers: openaiSelection() });
+          const response = await authorizedFetch("/api/openai-connect", { method: "POST", headers: openaiSelection() });
           const result = await response.json();
+          if (user !== authUser) return;
           if (!response.ok || !result.connected) throw new Error(result.error || "Could not connect the API.");
           startLabel.textContent = "Start Sermonizer";
         } catch (error) {
+          if (user !== authUser) return;
           selectedProfile = null;
           startLabel.textContent = "Connect API";
           showToast(error.message);
@@ -728,22 +820,20 @@
       }
 
       document.getElementById("setupCancel").addEventListener("click", () => setupDialog.close());
-      void readServerConfig().then(({ provider }) => {
-        if (provider !== "openai" && !session) startLabel.textContent = "Start Sermonizer";
-      }).catch(() => {});
+      signOutButton.addEventListener("click", () => void signOut().catch(() => {}));
+      firebaseSetup = setupFirebase();
+      void firebaseSetup.catch(() => { firebaseSetup = null; });
 
       startButton.addEventListener("click", async () => {
         if (session) {
           stopListening();
           return;
         }
-        let config;
-        try {
-          config = serverConfig || await readServerConfig();
-        } catch (error) {
-          showToast(error.message);
+        if (!authUser) {
+          await authorize();
           return;
         }
+        const config = serverConfig;
         const { provider, chunk_samples: chunkSamples } = config;
         if (provider === "openai" && !selectedModel) {
           chooseOption("Choose Model", config.models, (model) => {

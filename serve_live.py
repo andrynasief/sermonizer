@@ -15,6 +15,8 @@ from time import perf_counter
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from firebase_access import FirebaseAccess
+
 
 ROOT = Path(__file__).resolve().parent
 WHISPER_MODEL = "mlx-community/whisper-medium-mlx"
@@ -63,6 +65,16 @@ def main():
     parser.add_argument("--chunk-seconds", type=float, default=2.5, help="Seconds of audio per caption request (2–6).")
     parser.add_argument("--show-arabic", action="store_true", help="Print live Arabic transcripts.")
     args = parser.parse_args()
+    firebase_path = ROOT / ".secrets" / "firebase.json"
+    firebase = None
+    try:
+        firebase = FirebaseAccess(firebase_path)
+    except FileNotFoundError:
+        print("Firebase sign-in is locked until .secrets/firebase.json is configured.", flush=True)
+    except ImportError:
+        parser.error("Install Firebase verification dependencies with: python3 -m pip install google-auth requests CacheControl")
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        parser.error(f"Could not configure Firebase authorization: {error}")
     if args.provider == "openai":
         try:
             openai_keys = {profile: openai_key(profile) for profile in OPENAI_PROFILES}
@@ -120,21 +132,23 @@ def main():
             if self.headers.get("Host") not in hosts:
                 return self.reply_json(403, error="Open Sermonizer on localhost.")
             if self.path == "/api/status":
-                return self.reply_json(
-                    200, provider=args.provider, model=args.model, chunk_samples=chunk_samples,
-                    models=OPENAI_MODELS if args.provider == "openai" else {},
-                    profiles={name: profile["label"] for name, profile in OPENAI_PROFILES.items()}
-                    if args.provider == "openai" else {},
-                )
+                return self.reply_json(200, firebase=firebase.web if firebase else None)
             if self.path == "/":
                 html = (ROOT / "index.html").read_bytes()
                 script = html.split(b"<script>", 1)[1].split(b"</script>", 1)[0]
                 digest = base64.b64encode(hashlib.sha256(script).digest()).decode()
                 azure_cdn = " https://cdn.jsdelivr.net" if args.provider == "azure" else ""
                 azure_connections = " https: wss:" if args.provider == "azure" else ""
+                auth_domain = f" https://{firebase.web['authDomain']}" if firebase else ""
+                firebase_scripts = " https://www.gstatic.com https://apis.google.com" if firebase else ""
+                firebase_connections = (
+                    " https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com"
+                    if firebase else ""
+                )
                 policy = (
-                    f"default-src 'self'; script-src 'self' 'sha256-{digest}'{azure_cdn}; "
-                    f"connect-src 'self'{azure_connections}; style-src 'self' 'unsafe-inline'; "
+                    f"default-src 'self'; script-src 'self' 'sha256-{digest}'{azure_cdn}{firebase_scripts}; "
+                    f"connect-src 'self'{azure_connections}{auth_domain}{firebase_connections}; "
+                    f"frame-src 'self'{auth_domain}; style-src 'self' 'unsafe-inline'; "
                     "base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
                 )
                 return self.reply(200, html, "text/html; charset=utf-8", policy)
@@ -146,6 +160,18 @@ def main():
             host = self.headers.get("Host")
             if host not in hosts or self.headers.get("Origin") != f"http://{host}":
                 return self.reply_json(403, error="Open Sermonizer on localhost.")
+            if firebase is None:
+                return self.reply_json(503, error="Set up .secrets/firebase.json before signing in.")
+            status, result = firebase.verify(self.headers.get("Authorization", ""))
+            if status != 200:
+                return self.reply_json(status, error=result)
+            if self.path == "/api/authorize":
+                return self.reply_json(
+                    200, provider=args.provider, model=args.model, chunk_samples=chunk_samples,
+                    models=OPENAI_MODELS if args.provider == "openai" else {},
+                    profiles={name: profile["label"] for name, profile in OPENAI_PROFILES.items()}
+                    if args.provider == "openai" else {},
+                )
             if self.path in ("/api/openai-connect", "/api/openai-session") and args.provider == "openai":
                 return self.openai_translation()
             if self.path == "/api/azure-token" and args.provider == "azure":
