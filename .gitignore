@@ -1,14 +1,53 @@
+# Private credentials and local environment
+.secrets/
 .env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.npmrc
+key.txt
+*.pem
+*.key
+*.p12
+*.pfx
+*firebase-adminsdk*.json
+*service-account*.json
+serviceAccount*.json
+application_default_credentials.json
+
+# Node, Cloudflare and Firebase build output
+node_modules/
+.wrangler/
+.firebase/
+hosting-dist/
+dist/
+coverage/
+*.log
+
+# Python environments and caches
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local audio, transcripts and samples
+/samples/
+/recordings/
+/transcripts/
+*.wav
+*.mp3
+*.m4a
+*.webm
+
+# Local tools and macOS
 AIREADME.md
 /.agents
 /.codex
 /.impeccable
-.venv-mlx/
-key.txt
-/.secrets/
-
 .DS_Store
 /Icon[[:cntrl:]]
-__pycache__/
-*.py[cod]
-/samples/

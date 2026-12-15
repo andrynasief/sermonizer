@@ -152,6 +152,8 @@ def main():
                     "base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
                 )
                 return self.reply(200, html, "text/html; charset=utf-8", policy)
+            if self.path == "/favicon.svg":
+                return self.reply(200, (ROOT / "favicon.svg").read_bytes(), "image/svg+xml")
             if self.path == "/audio-capture.js":
                 return self.reply(200, (ROOT / "audio-capture.js").read_bytes(), "text/javascript")
             self.reply_json(404, error="Not found.")
