@@ -3,7 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 node_dir="${NVM_DIR:-$HOME/.nvm}/versions/node/v24.24.0/bin"
 if [[ -x "$node_dir/node" ]]; then export PATH="$node_dir:$PATH"; fi
-./cloudflare.sh
+case "${1:-}" in
+  --sync) ./cloudflare.sh --sync ;;
+  "") ./cloudflare.sh ;;
+  *) echo "Usage: ./deploy.sh [--sync]"; exit 1 ;;
+esac
 # Wait for the new backend to reach production before replacing the frontend.
 node --input-type=module <<'JS'
 import {setTimeout as wait} from "node:timers/promises";

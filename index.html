@@ -84,6 +84,7 @@
         border: 1px solid #343839; border-radius: 9px; background: #ffffff05;
         color: #b7bcb8; cursor: pointer; transition: background .18s, border-color .18s, color .18s;
       }
+      .icon-button[hidden] { display: none; }
       .icon-button:hover { background: #ffffff0b; border-color: #555d59; color: white; }
       .icon-button:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #a8c5af; outline-offset: 3px; }
 
@@ -178,6 +179,9 @@
               <button class="icon-button" id="copyButton" type="button" aria-label="Copy full transcript" title="Copy full transcript" disabled>
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8m-8 4h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
+              <button class="icon-button" id="reviewButton" type="button" aria-label="Download Arabic and English transcripts" title="Download Arabic and English transcripts" hidden>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
               <button class="icon-button" id="fullscreenButton" type="button" aria-label="Show translation fullscreen" title="Show translation fullscreen" disabled>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -242,6 +246,79 @@
       const systemAudioOption = "system-audio";
       const loopbackDevice = /blackhole/i;
       const transcript = [];
+      const reviewButton = document.getElementById("reviewButton");
+      const reviewSessions = [];
+
+      // Input and translation arrive independently. Keep each stream in its own order.
+      function recordReview(current, input, output) {
+        if (!input && !output) return;
+        const seconds = Math.floor((performance.now() - current.review.start) / 1000);
+        for (const [lines, text] of [[current.review.source, input], [current.review.translation, output]]) {
+          if (!text) continue;
+          const last = lines.at(-1);
+          if (!last || seconds - last.seconds >= 15) lines.push({seconds, text});
+          else last.text += text;
+        }
+      }
+
+      function recentContext(review) {
+        const cutoff = (performance.now() - review.start) / 1000 - 45;
+        const tail = lines => lines.slice(-3).filter(line => line.seconds >= cutoff)
+          .map(line => line.text).join("").trim().slice(-600);
+        const source = tail(review.source);
+        const translation = tail(review.translation);
+        return source || translation ? {source, translation} : null;
+      }
+
+      function joinAfterReconnect(lines, delta) {
+        if (!delta || !lines.length) return delta;
+        const previous = lines.at(-1).text;
+        if (!previous || /[\s(“\-]$/u.test(previous) || /^[\s.,!?;:،؛؟…)”'’]/u.test(delta)) return delta;
+        return " " + delta;
+      }
+
+      function resumeEnglish(lines, delta) {
+        const previous = lines.at(-1)?.text.trimEnd();
+        // Mark an apparent break without completing a sentence on the speaker's behalf.
+        if (previous && /[a-z0-9]$/.test(previous) &&
+            /^\s*(?:But|You|We|They|Then|Now|So|What|Why|How|If|When|This|That)\b/.test(delta)) {
+          return "… " + delta.trimStart();
+        }
+        return joinAfterReconnect(lines, delta);
+      }
+
+      function formatEnglish(text) {
+        return text.replace(/\b(?:hallelujah|halleluia|allelujah|alleluia)\b/gi, "Alleluia")
+          .replace(/\b(called|word|phrase|theme was|said)"\s+(?=[A-Z])/gi, '$1 "')
+          .replace(/([,!?\.])\s+"(and|or|but)\b/g, '$1" $2')
+          .replace(/[ \t]+([,.;:!?])/g, "$1")
+          .replace(/([,;!?])(?=[A-Za-z])/g, "$1 ")
+          .replace(/([,;:])(?=["“][A-Za-z])/g, "$1 ")
+          .replace(/([.!?])(?=[A-Z][a-z])/g, "$1 ")
+          .replace(/([a-z])"([A-Za-z]+)"(?=\s|[?.!,]|$)/g, '$1 "$2"')
+          .replace(/([.!?,;:]["”]|[a-z]["”])(?=[A-Za-z])/g, "$1 ")
+          .replace(/([.!?]["”])(?=["“])/g, "$1 ");
+      }
+
+      function reviewText() {
+        const format = (lines, english = false) => lines.map(({seconds, text}) => {
+          const stamp = new Date(seconds * 1000).toISOString().slice(11, 19);
+          return `[${stamp}] ${english ? formatEnglish(text) : text}`;
+        }).join("\n") || "(No transcript received)";
+        return ["Sermonizer | Gemini Live Translate",
+          "Times are approximate arrival times from the start of capture in each session. Lines may not align.",
+          ...reviewSessions.map(({source, translation, profile, events}, i) =>
+            `Session ${i + 1} | ${profile || "Unversioned"}\n\nArabic / original speech\n${format(source)}\n\nEnglish translation\n${format(translation, true)}\n\nConnection log\n${events.join("\n")}`)
+        ].join("\n\n");
+      }
+
+      reviewButton.addEventListener("click", () => {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([reviewText()], {type: "text/plain;charset=utf-8"}));
+        link.download = "sermonizer-review-" + new Date().toISOString().replace(/[:.]/g, "-") + ".txt";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      });
       const maxQueuedChunks = 6;
       let toastTimer;
       let session = null;
@@ -265,7 +342,7 @@
           .map((part) => part?.trim()).filter(Boolean).join("\n\n");
         if (!text) return;
         try {
-          await navigator.clipboard.writeText(text);
+          await navigator.clipboard.writeText(formatEnglish(text));
           showToast("Transcript copied");
         } catch {
           showToast("Could not copy the transcript. Check browser clipboard access.");
@@ -428,6 +505,7 @@
         clearTimeout(current.captionTimer);
         if (current.azureRecognizer) current.azureRecognizer.close();
         current.peer?.close();
+        current.finishGemini?.(message);
         saveText(current.draftCaption?.textContent);
         captionStream.lastElementChild?.classList.add("is-current");
         updateCaptionDepth();
@@ -694,13 +772,7 @@
         current.tokenRefresh = setTimeout(refreshToken, 8 * 60 * 1000);
       }
 
-      async function startOpenAI(current, stream) {
-        if (!window.RTCPeerConnection) throw new Error("This browser does not support WebRTC.");
-        connectionLabel.textContent = "Connecting to OpenAI…";
-        const peer = new RTCPeerConnection();
-        current.peer = peer;
-        peer.addTrack(stream.getAudioTracks()[0], stream);
-        const events = peer.createDataChannel("oai-events");
+      function captionWriter(current) {
         let pending = "";
         let liveCaption = null;
         const history = { text: "" };
@@ -714,7 +786,7 @@
         function paintCaptions() {
           current.captionTimer = null;
           if (session !== current || !pending) return;
-          const sentence = pending.match(/^.+?[.!?](?=\s)/s)?.[0];
+          const sentence = pending.match(/^.+?[.!?]["”]?(?=\s)/s)?.[0];
           let end = sentence?.length || 0;
           if ((!end || end > 108) && pending.length > 108) {
             const space = pending.lastIndexOf(" ", 108);
@@ -731,6 +803,177 @@
           current.captionTimer = setTimeout(paintCaptions, gap);
         }
 
+        return delta => {
+          if (!history.text) transcript.push(history);
+          history.text += delta;
+          copyButton.disabled = false;
+          pending = formatEnglish(pending + delta).trimStart();
+          if (!current.captionTimer) paintCaptions();
+        };
+      }
+
+      function startGemini(current) {
+        const review = current.review = {start: performance.now(), source: [], translation: [], events: []};
+        reviewSessions.push(review);
+        reviewButton.hidden = false;
+        const elapsed = () => ((performance.now() - review.start) / 1000).toFixed(1);
+        const log = text => review.events.push(`[${elapsed()}s] ${text}`);
+        const write = captionWriter(current);
+        let retries = 0, attempt = 0, live = false, dropped = 0;
+        let retryTimer, connectTimer, stableTimer, readySocket;
+        const queue = [];
+        function clearConnection() {
+          clearTimeout(connectTimer);
+          clearTimeout(stableTimer);
+          readySocket = null;
+          const socket = current.socket;
+          current.socket = null;
+          socket?.close();
+        }
+        current.finishGemini = reason => {
+          clearTimeout(retryTimer);
+          clearConnection();
+          log(`Stopped: ${reason || "operator"}; duration ${elapsed()}s; unsent ${(queue.length / 10).toFixed(1)}s; discarded ${(dropped / 10).toFixed(1)}s`);
+          queue.length = 0;
+        };
+        function disconnect(reason, retry = true) {
+          if (session !== current || retryTimer) return;
+          log(reason);
+          clearConnection();
+          if (!retry || retries >= 5) {
+            stopListening("Gemini stopped");
+            showToast(retry ? "Gemini could not reconnect. Click Start to retry." : reason);
+            return;
+          }
+          const delay = [500, 1000, 2000, 4000, 8000][retries++];
+          log(`Retry ${retries}/5 in ${delay}ms`);
+          connectionLabel.textContent = `Reconnecting ${retries}/5…`;
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            connect();
+          }, delay);
+        }
+
+        // Keep up to ten seconds of unsent 100ms frames in memory. Drain at twice real time.
+        current.capture.port.onmessage = ({data}) => {
+          if (session !== current) return;
+          if (queue.length >= 100) { queue.shift(); dropped++; }
+          queue.push(data);
+          if (!readySocket || readySocket.readyState !== WebSocket.OPEN) return;
+          if (readySocket.bufferedAmount > 128000) return disconnect("Audio upload stalled");
+          try {
+            for (let i = 0; i < 2 && queue.length; i++) {
+              const pcm = Int16Array.from(new Float32Array(queue[0]), x => Math.max(-32768, Math.min(32767, x * 32768)));
+              const audio = {mimeType: "audio/pcm;rate=16000", data: btoa(String.fromCharCode(...new Uint8Array(pcm.buffer)))};
+              readySocket.send(JSON.stringify({realtimeInput: {audio}}));
+              queue.shift();
+            }
+          } catch { disconnect("Audio upload failed"); }
+        };
+
+        async function connect() {
+          if (session !== current) return;
+          const id = ++attempt;
+          const started = performance.now();
+          const active = () => session === current && attempt === id && !retryTimer;
+          const request = new AbortController();
+          const abort = () => request.abort();
+          current.controller.signal.addEventListener("abort", abort, {once:true});
+          log(`Connection ${id} requested`);
+          connectTimer = setTimeout(() => {
+            abort();
+            if (active()) disconnect("Gemini setup timeout");
+          }, 20000);
+          try {
+            const context = live ? recentContext(review) : null;
+            const requestSession = excerpts => authorizedFetch("/api/gemini-session", {
+              method: "POST", signal: request.signal, headers: {"Content-Type":"application/json"},
+              body: JSON.stringify(excerpts || {source: "", translation: ""}),
+            });
+            let response = await requestSession(context);
+            if (!active()) return;
+            if (context && [400,413,415,422].includes(response.status)) {
+              log("Context rejected. Retrying without excerpts.");
+              response = await requestSession(null);
+            } else if (context && response.ok) {
+              log("Recent context supplied");
+            }
+            if (!active()) return;
+            if (!response.ok) {
+              const info = await response.json().catch(() => ({}));
+              if (active()) disconnect(`HTTP ${response.status}: ${info.error || "Session unavailable"}`,
+                response.status >= 500 && !info.permanent);
+              return;
+            }
+            const result = await response.json();
+            if (!active()) return;
+            review.profile = result.profile;
+            const socket = new WebSocket("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=" + encodeURIComponent(result.token));
+            current.socket = socket;
+            socket.binaryType = "arraybuffer";
+            let firstInput = live, firstOutput = live;
+            const connected = () => active() && current.socket === socket;
+            socket.onopen = () => {
+              if (connected()) socket.send(JSON.stringify({setup: result.setup}));
+            };
+            socket.onclose = event => {
+              if (!connected()) return;
+              const reason = (event.reason || "no reason supplied").replace(/(?:auth_tokens\/|access_token=|AQ\.|AIza)\S+/gi, "[redacted]").replace(/[\r\n]/g, " ");
+              const duration = ((performance.now() - started) / 1000).toFixed(1);
+              disconnect(`WebSocket ${event.code} after ${duration}s: ${reason}`,
+                ![1002,1003,1007,1008,1009].includes(event.code) && !/quota|rate.limit|permission denied/i.test(reason));
+            };
+            socket.onmessage = ({data}) => {
+              if (!connected()) return;
+              try {
+                const message = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
+                if (message.error) {
+                  const {code, status} = message.error;
+                  return disconnect(`Gemini error ${code || ""} ${status || ""}`,
+                    !(code >= 400 && code < 500) && !["RESOURCE_EXHAUSTED","PERMISSION_DENIED","INVALID_ARGUMENT","UNAUTHENTICATED"].includes(status));
+                }
+                if (message.goAway) log(`Gemini GoAway: ${message.goAway.timeLeft || "unknown"} remaining`);
+                if (message.setupComplete && !readySocket) {
+                  clearTimeout(connectTimer);
+                  readySocket = socket;
+                  stableTimer = setTimeout(() => { if (connected()) retries = 0; }, 30000);
+                  log(`Connection ${id} ready; buffered ${(queue.length / 10).toFixed(1)}s; total discarded ${(dropped / 10).toFixed(1)}s`);
+                  if (!live) showLive();
+                  else connectionLabel.textContent = "Listening";
+                  live = true;
+                }
+                let input = message.serverContent?.inputTranscription?.text;
+                let text = message.serverContent?.outputTranscription?.text;
+                if (firstInput && input?.trim()) {
+                  input = joinAfterReconnect(review.source, input);
+                  firstInput = false;
+                }
+                if (firstOutput && text?.trim()) {
+                  text = resumeEnglish(review.translation, text);
+                  firstOutput = false;
+                }
+                recordReview(current, input, text);
+                if (text) write(text);
+              } catch { disconnect("Could not read Gemini captions", false); }
+            };
+          } catch {
+            if (active()) disconnect("Gemini connection request failed");
+          } finally {
+            current.controller.signal.removeEventListener("abort", abort);
+          }
+        }
+        connectionLabel.textContent = "Connecting to Gemini…";
+        return connect();
+      }
+
+      async function startOpenAI(current, stream) {
+        if (!window.RTCPeerConnection) throw new Error("This browser does not support WebRTC.");
+        connectionLabel.textContent = "Connecting to OpenAI…";
+        const peer = new RTCPeerConnection();
+        current.peer = peer;
+        peer.addTrack(stream.getAudioTracks()[0], stream);
+        const events = peer.createDataChannel("oai-events");
+        const write = captionWriter(current);
         events.addEventListener("message", ({ data }) => {
           if (session !== current) return;
           const event = JSON.parse(data);
@@ -740,11 +983,7 @@
             return;
           }
           if (event.type !== "session.output_transcript.delta" || typeof event.delta !== "string" || !event.delta) return;
-          if (!history.text) transcript.push(history);
-          history.text += event.delta;
-          copyButton.disabled = false;
-          pending = (pending + event.delta).trimStart();
-          if (!current.captionTimer) paintCaptions();
+          write(event.delta);
         });
         events.addEventListener("open", () => {
           if (session === current) connectionLabel.textContent = "Listening";
@@ -846,6 +1085,8 @@
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
         if (setupDialog.open) setupDialog.close();
         transcript.length = 0;
+        reviewSessions.length = 0;
+        reviewButton.hidden = true;
         captionStream.replaceChildren();
         startLabel.textContent = "Authenticate";
         connectionLabel.textContent = "";
@@ -937,11 +1178,13 @@
           return;
         }
         const config = serverConfig;
-        const { provider, chunk_samples: chunkSamples } = config;
+        const gemini = selectedModel === "gemini-4-live-translate";
+        const provider = gemini ? "gemini" : config.provider;
+        const chunkSamples = gemini ? 1600 : config.chunk_samples;
         if (provider === "openai" && !selectedModel) {
           chooseOption("Choose Model", config.models, (model) => {
             selectedModel = model;
-            startLabel.textContent = "Connect API";
+            startLabel.textContent = model === "gemini-4-live-translate" ? "Start Sermonizer" : "Connect API";
           });
           return;
         }
@@ -960,7 +1203,7 @@
         audioSource.disabled = true;
         connectionLabel.textContent = "Connecting…";
         try {
-          if (provider !== "azure" && provider !== "openai" && (!Number.isInteger(chunkSamples) || chunkSamples < 32000 || chunkSamples > 96000)) {
+          if (!gemini && provider !== "azure" && provider !== "openai" && (!Number.isInteger(chunkSamples) || chunkSamples < 32000 || chunkSamples > 96000)) {
             throw new Error("Restart the local backend and reload the page to use the new audio settings.");
           }
           if (session !== current) return;
@@ -987,9 +1230,13 @@
           current.capture = new AudioWorkletNode(context, "caption-audio-capture", {
             processorOptions: { chunkSamples },
           });
-          current.capture.port.onmessage = (event) => queueAudio(current, event.data);
           source.connect(current.capture);
           current.capture.connect(context.destination);
+          if (gemini) {
+            await startGemini(current);
+            return;
+          }
+          current.capture.port.onmessage = (event) => queueAudio(current, event.data);
           showLive();
         } catch (error) {
           if (session !== current) return;

@@ -17,10 +17,12 @@ case "${1:-}" in
     node - "$stage/config" <<'JS'
 const fs = require("node:fs");
 const {firebase, allowedEmails} = require("../.secrets/firebase.json");
+const geminiKey = fs.existsSync("../.secrets/gemini.txt")
+  ? fs.readFileSync("../.secrets/gemini.txt", "utf8").trim() : "";
 const openaiKey = fs.readFileSync("../.secrets/key.txt", "utf8").trim();
 if (!openaiKey || firebase.projectId !== "sermonizer-8f7a6" || !allowedEmails.length ||
     !allowedEmails.every(email => email.includes("@"))) throw Error("Check the OpenAI key and Firebase configuration.");
-fs.writeFileSync(process.argv[2], JSON.stringify({firebase, openaiKey,
+fs.writeFileSync(process.argv[2], JSON.stringify({firebase, openaiKey, geminiKey,
   allowedEmails: allowedEmails.map(email => email.trim().toLowerCase())}), {mode: 0o600});
 JS
     ;;
@@ -28,7 +30,7 @@ JS
   *) echo "Usage: ./cloudflare.sh [--setup|--sync]"; exit 1 ;;
 esac
 npm install --ignore-scripts --no-audit --no-fund
-node --test worker.test.js ../functions/api.test.js
+node --test worker.test.js ../functions/api.test.js ../tests/live.test.js
 mkdir "$stage/site"
 cp ../index.html ../favicon.svg ../audio-capture.js ../sw.js _headers "$stage/site/"
 if [[ ${1:-} == --setup ]]; then
