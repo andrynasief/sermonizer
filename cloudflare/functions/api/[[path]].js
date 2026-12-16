@@ -42,24 +42,29 @@ async function handleRequest(request, env) {
   if (!env.SERMONIZER_CONFIG) return json({error: "Missing server configuration."}, 503);
   const config = JSON.parse(env.SERMONIZER_CONFIG);
   const path = new URL(request.url).pathname;
-  const type = request.headers.get("Content-Type")?.split(";")[0];
+  const type = request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
   let rawBody;
-  if (path === "/api/openai-session" && request.method === "POST") {
-    if (type !== "application/sdp" || !request.body) return json({error: "Expected audio offer."}, 400);
+  const contextRequest = path === "/api/gemini-session" && request.body;
+  if (contextRequest || (path === "/api/openai-session" && request.method === "POST")) {
+    if (!contextRequest && (type !== "application/sdp" || !request.body)) return json({error: "Expected audio offer."}, 400);
     const reader = request.body.getReader();
-    const bytes = new Uint8Array(65536);
+    const bytes = new Uint8Array(contextRequest ? 8192 : 65536);
     let size = 0;
     while (true) {
       const {done, value} = await reader.read();
       if (done) break;
       if (size + value.length > bytes.length) {
         await reader.cancel();
-        return json({error: "Audio offer too large."}, 413);
+        return json({error: "Request too large."}, 413);
       }
       bytes.set(value, size);
       size += value.length;
     }
-    rawBody = bytes.subarray(0, size);
+    // Pages may provide a readable but empty stream for the initial POST.
+    if (contextRequest && size > 0 && type !== "application/json") {
+      return json({error: "Expected JSON."}, 415);
+    }
+    if (size > 0) rawBody = bytes.subarray(0, size);
   }
   // Use the shared authorization and OpenAI session handler.
   const req = {path, method: request.method, rawBody, is: t => type === t, get: k => request.headers.get(k)};
@@ -68,7 +73,7 @@ async function handleRequest(request, env) {
     code: 200,
     set(k,v) { headers.set(k,v); },
     status(code) { this.code = code; return this; },
-    json(data) { return json(data, this.code); },
+    json(data) { return Response.json(data, {status: this.code, headers}); },
     type(t) { headers.set("Content-Type", t); return this; },
     send(body) { return new Response(body, {headers, status: this.code}); },
   };

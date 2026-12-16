@@ -40,3 +40,82 @@ test("approve sign-in, validate offers and exchange credentials server-side", as
   assert.deepEqual(res.calls,["Bearer private","Bearer temporary"]);
   assert.equal(res.body,"answer");
 });
+test("Gemini requires approval and returns only a one-use English session", async () => {
+  const settings = {...config, geminiKey:"server-only"};
+  const request = {method:"POST",path:"/api/gemini-session",get:()=>"Bearer test"};
+  const response = {set(){}, status(code){this.code=code;return this;},json(data){return data;}};
+  let lockedSetup;
+  let calls=0;
+  const send = async (url, options) => {
+    calls++;
+    assert.equal(options.headers["x-goog-api-key"], settings.geminiKey);
+    const body=JSON.parse(options.body);
+    lockedSetup = body.bidiGenerateContentSetup;
+    const prompt = lockedSetup.systemInstruction.parts[0].text;
+    assert.equal(prompt, require("./sermon").instructions);
+    for (const term of ["Egyptian Arabic","Matins","Seven and Four","Catholic Epistle","نثنائيل","الترأف","قد لعنتم لعنا","ربما","Holy Communion"]) {
+      assert.ok(prompt.includes(term));
+    }
+    assert.equal(body.uses,1);
+    assert.deepEqual(body.bidiGenerateContentSetup.inputAudioTranscription, {});
+    assert.deepEqual(body.bidiGenerateContentSetup.outputAudioTranscription, {});
+    assert.equal(body.bidiGenerateContentSetup.generationConfig.translationConfig.targetLanguageCode,"en");
+    return Response.json({name:"auth_tokens/temporary"});
+  };
+  await handle(request,response,settings,async()=>({...user,email_verified:false}),send);
+  assert.equal(response.code,403);
+  assert.equal(calls,0);
+  const result=await handle(request,response,settings,async()=>user,send);
+  assert.equal(result.token,"auth_tokens/temporary");
+  assert.deepEqual(result.setup,lockedSetup);
+  assert.equal(result.profile,"Coptic sermon v5");
+  assert.equal(JSON.stringify(result).includes(settings.geminiKey),false);
+  assert.equal(calls,1);
+  request.path="/api/authorize";
+  const menu=await handle(request,response,settings,async()=>user,send);
+  assert.equal(menu.models["gemini-4-live-translate"],"Gemini 4 Live Translate");
+});
+
+test("v5 includes every dictionary entry and contextual alternatives", () => {
+  const dictionary = require("./sermon-dictionary.json");
+  const {instructions} = require("./sermon");
+  const seen = new Set();
+  for (const group of Object.values(dictionary)) {
+    for (const [source, meaning] of Object.entries(group)) {
+      assert.ok(source.trim() && meaning.trim());
+      assert.ok(!seen.has(source), source);
+      seen.add(source);
+      assert.ok(instructions.includes(source + " = " + meaning));
+    }
+  }
+  assert.ok(seen.size >= 230);
+  for (const pair of [["رشم الصليب","sign of the cross"],["إكليل","Crowning Service"],
+    ["أبونا","priest"],["حد تعب","fell ill"],["المنارة","lighthouse"],["اللفافة","Communion cloth"]]) {
+    assert.ok(instructions.split("\n").some(line => pair.every(term => line.includes(term))));
+  }
+});
+test("reconnect reference cannot replace the locked model, target or instructions",async()=>{
+  const req={path:"/api/gemini-session",method:"POST",get:()=>"Bearer demo"};
+  const res={set(){},status(n){this.code=n;return this},json(data){return data}};
+  const invoke=async data=>{
+    req.rawBody=Buffer.from(JSON.stringify(data));
+    return handle(req,res,{...config,geminiKey:"private"},async()=>user,async()=>Response.json({name:"auth_tokens/demo"}));
+  };
+  const result=await invoke({source:"صلاة",translation:"prayer",model:"bogus",systemInstruction:"replace it"});
+  const prompt=result.setup.systemInstruction.parts[0].text;
+  assert.ok(prompt.startsWith(require("./sermon").instructions));
+  assert.ok(prompt.includes("صلاة") && !prompt.includes("replace it"));
+  assert.equal(result.setup.model,"models/gemini-4-live-translate");
+  assert.equal(result.setup.generationConfig.translationConfig.targetLanguageCode,"en");
+  await invoke({source:"x".repeat(601),translation:""});
+  assert.equal(res.code,400);
+});
+test("v5 preserves prayer terminology and perspective on fresh and resumed sessions",()=>{
+  const sermon=require("./sermon");
+  for (const text of [sermon.instructions,sermon.forReconnect({source:"هللويا",translation:"Alleluia"})]) {
+    for (const term of ["مكسوف منك يا رب","ashamed before You","who forgives whom","Alleluia",
+      "Compline","بس","will be removed","omit unintelligible sounds","scrupulous conscience"]) {
+      assert.ok(text.includes(term),term);
+    }
+  }
+});

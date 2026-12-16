@@ -1,3 +1,5 @@
+const sermon = require("./sermon");
+const gemini = "gemini-4-live-translate";
 const model = "gpt-realtime-translate";
 const base = "https://api.openai.com/v1/realtime/translations/";
 
@@ -6,9 +8,10 @@ exports.handle = async function (req, res, config, verify, send = fetch) {
   const fail = (status, error) => res.status(status).json({error});
   if (req.method === "GET" && req.path === "/api/status") {
     const {apiKey, authDomain, projectId, appId} = config.firebase;
+    res.set("X-Sermonizer-Profile-Version", sermon.version);
     return res.json({firebase: {apiKey, authDomain, projectId, appId}});
   }
-  if (req.method !== "POST" || !["/api/authorize", "/api/openai-connect", "/api/openai-session"].includes(req.path)) {
+  if (req.method !== "POST" || !["/api/authorize", "/api/gemini-session", "/api/openai-connect", "/api/openai-session"].includes(req.path)) {
     return fail(404, "Unknown endpoint.");
   }
   const token = /^Bearer (\S+)$/i.exec(req.get("Authorization") || "");
@@ -24,8 +27,51 @@ exports.handle = async function (req, res, config, verify, send = fetch) {
     return fail(403, "This email is not approved for Sermonizer.");
   }
   if (req.path === "/api/authorize") {
-    return res.json({provider: "openai", models: {[model]: "OpenAI Realtime Translate"},
+    const models = {[model]: "OpenAI Realtime Translate"};
+    if (config.geminiKey) models[gemini] = "Gemini 4 Live Translate";
+    return res.json({provider: "openai", models,
       profiles: {andry: "Andry's API"}});
+  }
+  if (req.path === "/api/gemini-session") {
+    if (!config.geminiKey) return fail(503, "Gemini is not configured.");
+    let instructions = sermon.instructions;
+    if (req.rawBody?.length) {
+      let context;
+      try {
+        context = JSON.parse(new TextDecoder().decode(req.rawBody));
+      } catch {
+        return fail(400, "Invalid context.");
+      }
+      if (![context?.source, context?.translation].every(value => typeof value === "string" && value.length <= 600)) {
+        return fail(400, "Invalid context length.");
+      }
+      if (context.source || context.translation) instructions = sermon.forReconnect(context);
+    }
+    const setup = {
+      model: "models/" + gemini,
+      systemInstruction: {parts: [{text: instructions}]},
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        translationConfig: {targetLanguageCode: "en", echoTargetLanguage: true},
+      },
+    };
+    try {
+      const response = await send("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+        method: "POST", redirect: "manual", signal: AbortSignal.timeout(15000),
+        headers: {"x-goog-api-key": config.geminiKey, "Content-Type": "application/json"},
+        body: JSON.stringify({uses: 1, bidiGenerateContentSetup: setup}),
+      });
+      if (instructions !== sermon.instructions && [400,413].includes(response.status)) return fail(422, "Retry without context.");
+      if (response.status === 429) return fail(429, "Gemini quota reached. Check AI Studio limits.");
+      if (!response.ok) return res.status(502).json({error: "Gemini rejected session setup (HTTP " + response.status + ").", permanent: response.status < 500});
+      const {name} = await response.json();
+      if (!name?.startsWith("auth_tokens/")) return fail(502, "Missing Gemini session token.");
+      return res.json({token: name, setup, profile: sermon.version});
+    } catch {
+      return fail(502, "Could not start a Gemini session. Try again.");
+    }
   }
   if (req.get("X-Sermonizer-Model") !== model || req.get("X-Sermonizer-Profile") !== "andry") {
     return fail(400, "Choose a supported model and API profile.");

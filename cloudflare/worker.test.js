@@ -19,6 +19,7 @@ test("Pages exposes only public config and protects session routes", async () =>
   const status = await call("status");
   assert.deepEqual(await status.json(),{firebase:{projectId:"demo"}});
   assert.match(status.headers.get("Cache-Control"),/no-store/);
+  assert.equal(status.headers.get("X-Sermonizer-Profile-Version"), "Coptic sermon v5");
   assert.equal((await call("authorize",{method:"POST"})).status,401);
   const post = body => call("openai-session",{method:"POST",headers:{"Content-Type":"application/sdp"},body});
   assert.equal((await post("v=0\r\n")).status,401);
@@ -39,4 +40,17 @@ test("Firebase can read API results and errors, other sites cannot", async () =>
   const denied = await call("OPTIONS","openai-session",origin+".example.org");
   assert.equal(denied.status,403);
   assert.equal(denied.headers.has("Access-Control-Allow-Origin"),false);
+});
+
+test("Gemini accepts empty startup streams and JSON reconnects before checking authentication", async () => {
+  const env = {SERMONIZER_CONFIG:"{}"};
+  const post = (body, headers) => onRequest({env,request:new Request(
+    "https://example.org/api/gemini-session", {method:"POST",body,headers})});
+  assert.equal((await post(new Uint8Array(0))).status,401);
+  assert.equal((await post("")).status,401);
+  assert.equal((await post(undefined)).status,401);
+  assert.equal((await post(JSON.stringify({source:"صلاة",translation:"Prayer"}),
+    {"Content-Type":"application/json; charset=utf-8"})).status,401);
+  assert.equal((await post("wrong type")).status,415);
+  assert.equal((await post("x".repeat(8193),{"Content-Type":"application/json"})).status,413);
 });
