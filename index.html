@@ -121,7 +121,12 @@
       .setup-dialog::backdrop { background: #080909b3; }
       .setup-dialog h2 { margin: 0 0 14px; font-size: 16px; }
       .setup-options { display: grid; gap: 8px; }
-      .setup-choice { padding: 11px 13px; text-align: left; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); cursor: pointer; }
+      .setup-choice { display: flex; align-items: center; gap: 10px; padding: 11px 13px; text-align: left; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); cursor: pointer; }
+      .model-score {
+        margin-left: auto; padding: 3px 8px; border-radius: 999px;
+        background: #b7d6c018; color: var(--green); white-space: nowrap;
+        font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+      }
       .setup-choice:hover { border-color: var(--green); }
       .setup-cancel { margin-top: 14px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
       .sign-out { margin: 0 0 0 4px; padding: 8px 4px; white-space: nowrap; font-size: 11px; }
@@ -1461,7 +1466,7 @@
         return { "X-Sermonizer-Model": selectedModel, "X-Sermonizer-Profile": selectedProfile };
       }
 
-      function chooseOption(title, options, onChoose) {
+      function chooseOption(title, options, onChoose, scores = {}) {
         document.getElementById("setupTitle").textContent = title;
         const list = document.getElementById("setupOptions");
         list.replaceChildren();
@@ -1470,6 +1475,12 @@
           button.type = "button";
           button.className = "setup-choice";
           button.textContent = label;
+          if (scores[value]) {
+            const tag = document.createElement("span");
+            tag.className = "model-score";
+            tag.textContent = scores[value];
+            button.append(tag);
+          }
           button.addEventListener("click", () => {
             setupDialog.close();
             void onChoose(value);
@@ -1526,6 +1537,10 @@
           chooseOption("Choose Model", config.models, (model) => {
             selectedModel = model;
             startLabel.textContent = ["gemini-4-live-translate", "smartfilter"].includes(model) ? "Start Sermonizer" : "Connect API";
+          }, {
+            "gpt-realtime-translate": "6/10",
+            "gemini-4-live-translate": "8/10",
+            smartfilter: "8.5/10"
           });
           return;
         }
