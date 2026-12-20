@@ -307,8 +307,8 @@
         }).join("\n") || "(No transcript received)";
         return ["Sermonizer | Gemini Live Translate",
           "Times are approximate arrival times from the start of capture in each session. Lines may not align.",
-          ...reviewSessions.map(({source, translation, profile, events}, i) =>
-            `Session ${i + 1} | ${profile || "Unversioned"}\n\nArabic / original speech\n${format(source)}\n\nEnglish translation\n${format(translation, true)}\n\nConnection log\n${events.join("\n")}`)
+          ...reviewSessions.map(({source, translation, profile, events, corrected}, i) =>
+            `Session ${i + 1} | ${profile || "Unversioned"}\n\nArabic / original speech\n${format(source)}\n\nEnglish translation\n${format(translation, true)}${corrected ? "\n\nSmartFilter English\n" + corrected() : ""}\n\nConnection log\n${events.join("\n")}`)
         ].join("\n\n");
       }
 
@@ -338,7 +338,7 @@
       }
 
       copyButton.addEventListener("click", async () => {
-        const text = [...transcript.map((entry) => entry.text), session?.draftCaption?.textContent]
+        const text = [...transcript.map((entry) => entry.corrected?.() ?? entry.text), session?.draftCaption?.textContent]
           .map((part) => part?.trim()).filter(Boolean).join("\n\n");
         if (!text) return;
         try {
@@ -830,9 +830,34 @@
         let liveCaption = null;
         const history = { text: "" };
 
+        // Keep one record per rendered chunk, including repeated phrases. Never
+        // reconstruct edits by searching the entire sermon for matching words.
+        const completed = [];
+        if (current.trackCaption) {
+          // Keep sentence beginnings available even after they have scrolled off the TV.
+          current.contextBefore = node => {
+            const end = node.part.index;
+            let start = end;
+            let boundaries = 0;
+            while (start > 0) {
+              const part = completed[start-1].text;
+              if (/[.!?]["”’']?\s*$/.test(part) && ++boundaries === 2) break;
+              start--;
+            }
+            return completed.slice(start,end).map(part=>part.text).join(" ").slice(-600);
+          };
+          history.corrected = current.review.corrected = () => formatEnglish(
+            [...completed.map(part => part.text), liveCaption?.part?.text ?? pending]
+              .filter(Boolean).join(" "));
+        }
+
         // Only the display buffer changes. A timed queue contains unseen text.
         current.resetDisplay = clearQueue => {
-          if (clearQueue || liveCaption) pending = "";
+          current.invalidateReview?.();
+          if (clearQueue || liveCaption) {
+            if (history.corrected && pending) completed.push(liveCaption?.part ?? {text:pending});
+            pending = "";
+          }
           if (clearQueue) {
             clearTimeout(current.captionTimer);
             current.captionTimer = null;
@@ -840,11 +865,26 @@
           liveCaption = null;
         };
 
+        current.patchCaption = (node, text) => {
+          // Keep the original stream intact for sentence splitting and history.
+          if (node === liveCaption) node.correctedPrefix = {raw: pending, text};
+          node.part.text = text;
+          node.textContent = text;
+        };
+
         function renderCaption(text) {
-          if (liveCaption?.isConnected) liveCaption.textContent = text;
-          else {
+          if (liveCaption?.isConnected) {
+            const prefix = liveCaption.correctedPrefix;
+            liveCaption.textContent = prefix && text.startsWith(prefix.raw)
+              ? prefix.text + text.slice(prefix.raw.length) : text;
+          } else {
             liveCaption = pushCaptionChunk(text, 300);
             liveCaption.review = current.review;
+          }
+          if (history.corrected) {
+            liveCaption.part ??= {index:completed.length};
+            liveCaption.part.text = liveCaption.textContent;
+            current.trackCaption(liveCaption);
           }
           updateCaptionDepth();
         }
@@ -863,6 +903,7 @@
             return;
           }
           renderCaption(pending.slice(0, end));
+          if (history.corrected) completed.push(liveCaption.part);
           pending = pending.slice(end).trimStart();
           liveCaption = null;
           const gap = pending.length > 250 ? 40 : pending.length > 108 ? 90 : 170;
@@ -904,13 +945,220 @@
         };
       }
 
-      function startGemini(current) {
+      function startSmartFilter(current, log) {
+        let revision = 0;
+        const flash = {name:"flash", timer:null, active:0, limit:1, epoch:0, failures:0};
+        const glm = {name:"glm", timer:null, active:0, limit:3, epoch:0, failures:0, neurons:0};
+        const reviewers = [flash, glm];
+        let timer, slot = 0, dirty = false;
+        const versions = new WeakMap();
+        const protectedEdits = new WeakMap();
+        const editWindowMs = 12000;
+        const recent = new Map();
+        let requestNumber = 0;
+        current.trackCaption = node => {
+          if (flash.disabled && glm.disabled) return;
+          recent.set(node, performance.now());
+          dirty = true;
+        };
+        current.invalidateReview = () => {
+          revision++;
+          recent.clear();
+          dirty = false;
+        };
+        current.controller.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          for (const worker of reviewers) clearTimeout(worker.timer);
+        }, {once:true});
+        function cooldown(worker, seconds, reason) {
+          clearTimeout(worker.timer);
+          worker.epoch++;
+          worker.paused = true;
+          worker.failures = 0;
+          log(worker.name + " " + reason + ". Retrying in " + seconds + "s. Gemini Live continues.");
+          worker.timer = setTimeout(() => {
+            worker.paused = false;
+            if (session !== current) return;
+            log(worker.name + " review resumed.");
+            // Rejoin the rotation without starting an extra review.
+          }, seconds * 1000);
+        }
+        function disable(worker, reason) {
+          worker.epoch++;
+          worker.disabled = true;
+          if (flash.disabled && glm.disabled) clearTimeout(timer);
+          clearTimeout(worker.timer);
+          const message = worker.name + " " + reason + ". Gemini Live continues.";
+          log(message);
+          showToast(message);
+        }
+        async function tick() {
+          if (session !== current || current.controller.signal.aborted || (flash.disabled && glm.disabled)) return;
+          timer = setTimeout(tick,1500);
+          // Reserve every third slot for Flash, even when GLM is unavailable.
+          // Advance through silence so Flash can never run more often than every 4.5s.
+          slot = (slot + 1) % 3;
+          const available = worker => !worker.disabled && !worker.paused && worker.active < worker.limit;
+          const worker = slot === 0 && available(flash) ? flash : glm;
+          if (!dirty || !available(worker)) return;
+          const compact = worker === glm;
+          const now = performance.now();
+          for (const [node, time] of recent) {
+            if (now - time > editWindowMs || !node.isConnected) recent.delete(node);
+          }
+          const tail = lines => lines.slice(-4).filter(line =>
+            performance.now() - current.review.start - line.seconds * 1000 < 60000)
+            .map(line => line.text).join("").slice(-1600).trim();
+          const source = tail(current.review.source);
+          const translation = tail(current.review.translation);
+          if (!source || !translation) return;
+          const nodes = [...recent.keys()].filter(n => n.isConnected && !n.dataset.filtered &&
+            n.textContent.trim() && n.textContent.length <= 160 && !n.textContent.includes("[unclear]")).slice(compact ? -3 : -8);
+          dirty = false;
+          if (!nodes.length) return;
+          const captions = nodes.map(n => n.textContent);
+          const preceding = current.contextBefore(nodes[0]);
+          if (!captions.some(text=>/[a-z]{2}/i.test(text))) return;
+          const submitted = nodes.map(node => ({
+            version: versions.get(node) || 0, updated: recent.get(node)
+          }));
+          const submittedNumber = ++requestNumber;
+          const label = worker.name + " SmartFilter #" + submittedNumber;
+          log(label + " submitted " + JSON.stringify(captions));
+          const snapshot = revision;
+          const started = performance.now();
+          const epoch = worker.epoch;
+          const stale = () => session !== current || epoch !== worker.epoch;
+          worker.active++;
+          try {
+            const response = await authorizedFetch("/api/smartfilter", {
+              method:"POST", headers:{"Content-Type":"application/json"},
+              signal:AbortSignal.any([current.controller.signal, AbortSignal.timeout(compact ? 7000 : 4300)]),
+              body:JSON.stringify({reviewer:worker.name, preceding, captions,
+                source:compact ? source.slice(-360) : source,
+                translation:compact ? captions.join(" ") : translation})
+            });
+            if (stale()) return;
+            if (!response.ok) {
+              const info = await response.json().catch(()=>null) || {};
+              if (stale()) return;
+              const elapsed = Math.round(performance.now()-started);
+              log(label + " HTTP " + response.status + " in " + elapsed + " ms" +
+                (info.upstream ? (compact ? " Cloudflare HTTP " : " Google HTTP ") + info.upstream : "") +
+                (info.code ? " " + info.code : ""));
+              if (revision === snapshot && submittedNumber === requestNumber) dirty = true;
+              if (response.status === 429) {
+                if (info.daily) disable(worker,"daily quota reached");
+                else cooldown(worker, Math.min(86400, Math.max(5, Number(info.retrySeconds) || 60)), "quota reached");
+              } else if ([401,403,503].includes(response.status) || [400,401,403,404].includes(info.upstream)) {
+                disable(worker,"unavailable");
+              } else if (++worker.failures >= 3) {
+                cooldown(worker,30,"temporarily unavailable");
+              }
+              return;
+            }
+            const {patches, rejected = [], justifications = [], inputTokens, outputTokens} = await response.json();
+            if (compact && Number.isSafeInteger(inputTokens) && Number.isSafeInteger(outputTokens)) {
+              // Per-session estimate only. Cloudflare enforces the shared account allowance.
+              glm.neurons += inputTokens * 0.0055 + outputTokens * 0.0364;
+              log(label + " tokens in/out " + inputTokens + "/" + outputTokens +
+                ", estimated session neurons " + Math.ceil(glm.neurons));
+            }
+            if (stale()) return;
+            worker.failures = 0;
+            if (revision !== snapshot) {
+              log(label + " discarded after manual display change.");
+              return;
+            }
+            for (const rejection of rejected) log(label + " rejected " + JSON.stringify(rejection));
+            for (const detail of justifications) log(label + " proposed " + JSON.stringify(detail));
+            // Validate all linked edits against the same snapshot before changing the TV.
+            const ready = [];
+            const blocked = new Set();
+            const unchanged = id => {
+              const node = nodes[id];
+              return node?.isConnected && !node.dataset.filtered && recent.has(node) &&
+                (versions.get(node) || 0) === submitted[id].version &&
+                performance.now()-submitted[id].updated <= editWindowMs &&
+                node.textContent.startsWith(captions[id]);
+            };
+            for (const patch of patches.sort((a,b) => b.id - a.id)) {
+              const {id,original,replacement,context} = patch;
+              const node = nodes[id];
+              const group = context ? context.join("-") : String(id);
+              if (!unchanged(id) || captions[id].split(original).length !== 2 ||
+                  (context && nodes.some((_,i)=>i>=context[0] && i<=context[1] && !unchanged(i)))) {
+                blocked.add(group);
+                log(label + " skipped caption " + id + " (expired, removed or changed).");
+                continue;
+              }
+              const text = node.textContent.replace(original, () => replacement);
+              // A response may arrive after more words have streamed in.
+              const suffix = node.textContent.slice(captions[id].length);
+              if (suffix && captions[id].endsWith(original)) {
+                const words = value => value.toLowerCase().match(/[a-z0-9’']+/g) || [];
+                const added = words(replacement), following = words(suffix);
+                const overlaps = added.some((_,i) => added.length-i <= following.length &&
+                  added.slice(i).every((word,j)=>word===following[j]));
+                if (overlaps || !/^\s|^[.,!?;:]/.test(suffix)) {
+                  blocked.add(group);
+                  log(label + " skipped overlapping continuation " + id);
+                  continue;
+                }
+              }
+              const previous = protectedEdits.get(node) || [];
+              const start = captions[id].indexOf(original);
+              const end = start + original.length;
+              if (previous.some(range => start < range.end && end > range.start)) {
+                blocked.add(group);
+                log(label + " skipped conflicting correction. " + JSON.stringify({id,original,replacement}));
+                continue;
+              }
+              ready.push({id,original,replacement,node,group,text,previous,start,end});
+            }
+            let applied = 0;
+            for (const {id,original,replacement,node,group,text,previous,start,end} of ready) {
+              if (blocked.has(group)) {
+                log(label + " skipped dependent edit " + id);
+                continue;
+              }
+              const shift = replacement.length - original.length;
+              for (const range of previous) {
+                if (range.start >= end) {
+                  range.start += shift;
+                  range.end += shift;
+                }
+              }
+              previous.push({start,end:start+replacement.length});
+              protectedEdits.set(node, previous);
+              versions.set(node, submitted[id].version+1);
+              current.patchCaption(node, text);
+              applied++;
+              log(label + " " + JSON.stringify({id,original,replacement}));
+            }
+            if (applied) updateCaptionDepth();
+            log(`${label} reviewed ${nodes.length} caption(s) in ${Math.round(performance.now()-started)} ms, applied ${applied} of ${patches.length} edits.`);
+          } catch (error) {
+            if (stale()) return;
+            log(label + " skipped review: " + (/^HTTP \d+$/.test(error.message) ? error.message : error.name));
+            if (revision === snapshot && submittedNumber === requestNumber) dirty = true;
+            if (++worker.failures >= 3) cooldown(worker,30,"temporarily unavailable");
+          } finally {
+            worker.active--;
+          }
+        }
+        log("SmartFilter Sermonizer v5.6 started (GLM / GLM / Flash)");
+        timer = setTimeout(tick,1500);
+      }
+
+      function startGemini(current, smartFilter = false) {
         const filterCaption = geminiCaptionFilter();
         const review = current.review = {start: performance.now(), source: [], translation: [], events: []};
         reviewSessions.push(review);
         reviewButton.hidden = false;
         const elapsed = () => ((performance.now() - review.start) / 1000).toFixed(1);
         const log = text => review.events.push(`[${elapsed()}s] ${text}`);
+        if (smartFilter) startSmartFilter(current, log);
         const write = captionWriter(current);
         let retries = 0, attempt = 0, live = false, dropped = 0;
         let retryTimer, connectTimer, stableTimer, readySocket;
@@ -1200,7 +1448,7 @@
         const response = await fetch(apiBase + path, {
           ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` },
         });
-        if ((response.status === 401 || response.status === 403) && user === authUser) {
+        if (path !== "/api/smartfilter" && (response.status === 401 || response.status === 403) && user === authUser) {
           const result = await response.json();
           await signOut().catch(() => {});
           showToast(result.error || "Sign in again to continue.");
@@ -1271,13 +1519,13 @@
           return;
         }
         const config = serverConfig;
-        const gemini = selectedModel === "gemini-4-live-translate";
+        const gemini = ["gemini-4-live-translate", "smartfilter"].includes(selectedModel);
         const provider = gemini ? "gemini" : config.provider;
         const chunkSamples = gemini ? 1600 : config.chunk_samples;
         if (provider === "openai" && !selectedModel) {
           chooseOption("Choose Model", config.models, (model) => {
             selectedModel = model;
-            startLabel.textContent = model === "gemini-4-live-translate" ? "Start Sermonizer" : "Connect API";
+            startLabel.textContent = ["gemini-4-live-translate", "smartfilter"].includes(model) ? "Start Sermonizer" : "Connect API";
           });
           return;
         }
@@ -1326,7 +1574,7 @@
           source.connect(current.capture);
           current.capture.connect(context.destination);
           if (gemini) {
-            await startGemini(current);
+            await startGemini(current, selectedModel === "smartfilter");
             return;
           }
           current.capture.port.onmessage = (event) => queueAudio(current, event.data);

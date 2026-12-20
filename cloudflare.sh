@@ -19,10 +19,12 @@ const fs = require("node:fs");
 const {firebase, allowedEmails} = require("../.secrets/firebase.json");
 const geminiKey = fs.existsSync("../.secrets/gemini.txt")
   ? fs.readFileSync("../.secrets/gemini.txt", "utf8").trim() : "";
+const smartFilterKey = fs.existsSync("../.secrets/smartfilter.txt")
+  ? fs.readFileSync("../.secrets/smartfilter.txt", "utf8").trim() : "";
 const openaiKey = fs.readFileSync("../.secrets/key.txt", "utf8").trim();
 if (!openaiKey || firebase.projectId !== "sermonizer-8f7a6" || !allowedEmails.length ||
     !allowedEmails.every(email => email.includes("@"))) throw Error("Check the OpenAI key and Firebase configuration.");
-fs.writeFileSync(process.argv[2], JSON.stringify({firebase, openaiKey, geminiKey,
+fs.writeFileSync(process.argv[2], JSON.stringify({firebase, openaiKey, geminiKey, smartFilterKey,
   allowedEmails: allowedEmails.map(email => email.trim().toLowerCase())}), {mode: 0o600});
 JS
     ;;

@@ -20,10 +20,11 @@ for (let attempt = 0; attempt < 15; attempt++) {
   }});
   const status = await fetch(base+"status", {headers:{Origin:origin}});
   if ([preflight,status].every(r => r.ok && r.headers.get("access-control-allow-origin") === origin)
+      && status.headers.get("X-Sermonizer-GLM") === "bound"
       && (await status.json()).firebase?.projectId === "sermonizer-8f7a6") process.exit(0);
   await wait(3000);
 }
-throw Error("Cloudflare did not confirm Firebase browser access. Hosting was left unchanged.");
+throw Error("Cloudflare did not confirm browser access and the Workers AI binding. Check the production AI binding named AI. Hosting was left unchanged.");
 JS
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

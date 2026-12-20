@@ -8,10 +8,11 @@ exports.handle = async function (req, res, config, verify, send = fetch) {
   const fail = (status, error) => res.status(status).json({error});
   if (req.method === "GET" && req.path === "/api/status") {
     const {apiKey, authDomain, projectId, appId} = config.firebase;
+    res.set("X-Sermonizer-GLM", typeof config.ai?.run === "function" ? "bound" : "missing");
     res.set("X-Sermonizer-Profile-Version", sermon.version);
     return res.json({firebase: {apiKey, authDomain, projectId, appId}});
   }
-  if (req.method !== "POST" || !["/api/authorize", "/api/gemini-session", "/api/openai-connect", "/api/openai-session"].includes(req.path)) {
+  if (req.method !== "POST" || !["/api/smartfilter", "/api/authorize", "/api/gemini-session", "/api/openai-connect", "/api/openai-session"].includes(req.path)) {
     return fail(404, "Unknown endpoint.");
   }
   const token = /^Bearer (\S+)$/i.exec(req.get("Authorization") || "");
@@ -29,8 +30,12 @@ exports.handle = async function (req, res, config, verify, send = fetch) {
   if (req.path === "/api/authorize") {
     const models = {[model]: "OpenAI Realtime Translate"};
     if (config.geminiKey) models[gemini] = "Gemini 4 Live Translate";
+    if (config.geminiKey) models.smartfilter = "SmartFilter Sermonizer";
     return res.json({provider: "openai", models,
       profiles: {andry: "Andry's API"}});
+  }
+  if (req.path === "/api/smartfilter") {
+    return require("./smartfilter").review(req.rawBody, config.smartFilterKey || config.geminiKey, res, send, config.ai);
   }
   if (req.path === "/api/gemini-session") {
     if (!config.geminiKey) return fail(503, "Gemini is not configured.");

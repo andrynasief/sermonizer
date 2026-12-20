@@ -54,3 +54,11 @@ test("Gemini accepts empty startup streams and JSON reconnects before checking a
   assert.equal((await post("wrong type")).status,415);
   assert.equal((await post("x".repeat(8193),{"Content-Type":"application/json"})).status,413);
 });
+
+test("deployment check verifies the AI binding without running inference",async()=>{
+  const env={SERMONIZER_CONFIG:JSON.stringify({firebase:{projectId:"demo"}})};
+  const status=()=>onRequest({env,request:new Request("https://example.org/api/status")});
+  assert.equal((await status()).headers.get("X-Sermonizer-GLM"),"missing");
+  env.AI={run(){assert.fail("unexpected inference")}};
+  assert.equal((await status()).headers.get("X-Sermonizer-GLM"),"bound");
+});

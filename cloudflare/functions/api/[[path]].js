@@ -41,14 +41,15 @@ async function handleRequest(request, env) {
   const json = (data, status) => Response.json(data, {status, headers: {"Cache-Control": "private, no-store"}});
   if (!env.SERMONIZER_CONFIG) return json({error: "Missing server configuration."}, 503);
   const config = JSON.parse(env.SERMONIZER_CONFIG);
+  config.ai = env.AI;
   const path = new URL(request.url).pathname;
   const type = request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
   let rawBody;
-  const contextRequest = path === "/api/gemini-session" && request.body;
+  const contextRequest = ["/api/gemini-session", "/api/smartfilter"].includes(path) && request.body;
   if (contextRequest || (path === "/api/openai-session" && request.method === "POST")) {
     if (!contextRequest && (type !== "application/sdp" || !request.body)) return json({error: "Expected audio offer."}, 400);
     const reader = request.body.getReader();
-    const bytes = new Uint8Array(contextRequest ? 8192 : 65536);
+    const bytes = new Uint8Array(path === "/api/smartfilter" ? 16384 : contextRequest ? 8192 : 65536);
     let size = 0;
     while (true) {
       const {done, value} = await reader.read();
