@@ -86,19 +86,38 @@ exports.handle = async function (req, res, config, verify, send = fetch) {
     method: "POST", redirect: "manual", signal: AbortSignal.timeout(15000),
     headers: {Authorization: "Bearer " + key, "Content-Type": type}, body,
   });
-  const rejected = status => fail(502, status === 429 ? "Check OpenAI credits and usage limits." :
-    "OpenAI rejected the translation request (HTTP " + status + ").");
+  const key = config.openaiKey?.trim();
+  if (!key || /[^!-~]/.test(key)) return fail(503, "Check the server's OpenAI API key and sync the backend.");
+  const rejected = status => {
+    if (status === 401 || status === 403) return fail(503, "Check the server's OpenAI key and model access (HTTP " + status + ").");
+    if (status === 429) return fail(429, "Check OpenAI credits and usage limits.");
+    return fail(502, "OpenAI rejected the translation request (HTTP " + status + ").");
+  };
+  const body = JSON.stringify({session: {model, audio: {output: {language: "en"}}}});
+  // Only retry token creation. Replaying a call could start a second audio session.
+  let stage = "session token";
   try {
-    const response = await post("client_secrets", config.openaiKey, "application/json",
-      JSON.stringify({session: {model, audio: {output: {language: "en"}}}}));
+    let response;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await post("client_secrets", key, "application/json", body);
+        if (attempt || ![500, 502, 503, 504].includes(response.status)) break;
+        await response.body?.cancel();
+      } catch (error) {
+        if (attempt || error.name === "AbortError") throw error;
+      }
+    }
     if (!response.ok) return rejected(response.status);
-    const {value} = await response.json();
-    if (!value) return fail(502, "Missing OpenAI session token.");
+    const token = await response.json().catch(() => null);
+    if (!token?.value) return fail(502, "OpenAI returned an invalid session token response.");
     if (connect) return res.json({connected: true});
-    const answer = await post("calls", value, "application/sdp", req.rawBody);
+    stage = "audio connection";
+    const answer = await post("calls", token.value, "application/sdp", req.rawBody);
     if (!answer.ok) return rejected(answer.status);
     return res.type("application/sdp").send(await answer.text());
-  } catch {
-    return fail(502, "Could not reach OpenAI. Try again.");
+  } catch (error) {
+    const timeout = ["TimeoutError", "AbortError"].includes(error.name);
+    return fail(timeout ? 504 : 502, "OpenAI " + stage + (timeout
+      ? " timed out. Try again." : " failed. Check backend connectivity to api.openai.com."));
   }
 };

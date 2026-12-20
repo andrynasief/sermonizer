@@ -19,7 +19,7 @@ test("Pages exposes only public config and protects session routes", async () =>
   const status = await call("status");
   assert.deepEqual(await status.json(),{firebase:{projectId:"demo"}});
   assert.match(status.headers.get("Cache-Control"),/no-store/);
-  assert.equal(status.headers.get("X-Sermonizer-Profile-Version"), "Coptic sermon v5");
+  assert.equal(status.headers.get("X-Sermonizer-Profile-Version"), "Coptic sermon v5.2");
   assert.equal((await call("authorize",{method:"POST"})).status,401);
   const post = body => call("openai-session",{method:"POST",headers:{"Content-Type":"application/sdp"},body});
   assert.equal((await post("v=0\r\n")).status,401);

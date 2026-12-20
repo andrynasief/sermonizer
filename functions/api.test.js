@@ -4,7 +4,7 @@ const {handle} = require("./api");
 const config = {firebase: {projectId: "demo"}, allowedEmails: ["test@example.org"], openaiKey: "private"};
 const user = {email: "Test@example.org", email_verified: true, firebase: {sign_in_provider: "google.com"}};
 
-async function run(path, claims = user, sdp = "v=0\r\n", token = "Bearer test") {
+async function run(path, claims = user, sdp = "v=0\r\n", token = "Bearer test", upstream) {
   const headers = {Authorization: token, "X-Sermonizer-Model": "gpt-realtime-translate", "X-Sermonizer-Profile": "andry"};
   const req = {path: "/api/" + path, method: path === "status" ? "GET" : "POST",
     get: name => headers[name], rawBody: Buffer.from(sdp), is: type => type === "application/sdp"};
@@ -16,6 +16,7 @@ async function run(path, claims = user, sdp = "v=0\r\n", token = "Bearer test") 
   }, async (url, options) => {
     assert.equal(options.redirect, "manual");
     res.calls.push(options.headers.Authorization);
+    if (upstream) return upstream(url, res.calls.length);
     return url.endsWith("/calls") ? new Response("answer") : Response.json({value: "temporary"});
   });
   return res;
@@ -53,7 +54,7 @@ test("Gemini requires approval and returns only a one-use English session", asyn
     lockedSetup = body.bidiGenerateContentSetup;
     const prompt = lockedSetup.systemInstruction.parts[0].text;
     assert.equal(prompt, require("./sermon").instructions);
-    for (const term of ["Egyptian Arabic","Matins","Seven and Four","Catholic Epistle","نثنائيل","الترأف","قد لعنتم لعنا","ربما","Holy Communion"]) {
+    for (const term of ["Never copy Arabic script","Egyptian Arabic","Matins","Seven and Four","Catholic Epistle","نثنائيل","الترأف","قد لعنتم لعنا","ربما","Holy Communion"]) {
       assert.ok(prompt.includes(term));
     }
     assert.equal(body.uses,1);
@@ -68,7 +69,7 @@ test("Gemini requires approval and returns only a one-use English session", asyn
   const result=await handle(request,response,settings,async()=>user,send);
   assert.equal(result.token,"auth_tokens/temporary");
   assert.deepEqual(result.setup,lockedSetup);
-  assert.equal(result.profile,"Coptic sermon v5");
+  assert.equal(result.profile,"Coptic sermon v5.2");
   assert.equal(JSON.stringify(result).includes(settings.geminiKey),false);
   assert.equal(calls,1);
   request.path="/api/authorize";
@@ -114,8 +115,33 @@ test("v5 preserves prayer terminology and perspective on fresh and resumed sessi
   const sermon=require("./sermon");
   for (const text of [sermon.instructions,sermon.forReconnect({source:"هللويا",translation:"Alleluia"})]) {
     for (const term of ["مكسوف منك يا رب","ashamed before You","who forgives whom","Alleluia",
-      "Compline","بس","will be removed","omit unintelligible sounds","scrupulous conscience"]) {
+      "Compline","بس","will be removed","Saint [unclear]","Leave silence and background noise uncaptioned","best contextual translation","[unclear] once","scrupulous conscience"]) {
       assert.ok(text.includes(term),term);
     }
   }
+});
+
+test("OpenAI recovers from a transient network failure or gateway error", async () => {
+  for (const first of [() => { throw new TypeError("fetch failed"); }, () => new Response("", {status:502})]) {
+    const res = await run("openai-connect", user, "", undefined, (_, n) =>
+      n === 1 ? first() : Response.json({value:"temporary"}));
+    assert.deepEqual(res.body, {connected:true});
+    assert.equal(res.calls.length, 2);
+  }
+});
+
+test("OpenAI does not retry credentials, quota errors or audio calls", async () => {
+  for (const status of [401,403,429]) {
+    const res = await run("openai-connect", user, "", undefined, () => new Response("private", {status}));
+    assert.equal(res.calls.length, 1);
+    assert.equal(res.code, status === 429 ? 429 : 503);
+    assert.doesNotMatch(res.body.error, /private/);
+  }
+  const res = await run("openai-session", user, undefined, undefined, url => {
+    if (url.endsWith("/calls")) throw new DOMException("private", "TimeoutError");
+    return Response.json({value:"temporary"});
+  });
+  assert.equal(res.calls.length, 2);
+  assert.equal(res.code, 504);
+  assert.match(res.body.error, /audio connection timed out/);
 });

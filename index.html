@@ -182,7 +182,7 @@
               <button class="icon-button" id="reviewButton" type="button" aria-label="Download Arabic and English transcripts" title="Download Arabic and English transcripts" hidden>
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
-              <button class="icon-button" id="fullscreenButton" type="button" aria-label="Show translation fullscreen" title="Show translation fullscreen" disabled>
+              <button class="icon-button" id="fullscreenButton" type="button" aria-label="Show translation fullscreen" title="Fullscreen · F filters the last two lines · C clears the screen" disabled>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <button class="setup-cancel sign-out" id="signOutButton" type="button" hidden>Sign out</button>
@@ -349,6 +349,59 @@
         }
       });
 
+      // Each paragraph is a single text node and may wrap across several TV rows.
+      function rowStarts(chunk) {
+        const range = document.createRange();
+        const starts = [];
+        const threshold = parseFloat(getComputedStyle(chunk).lineHeight) / 2;
+        let top;
+        for (const match of chunk.textContent.matchAll(/\S/gu)) {
+          range.setStart(chunk.firstChild, match.index);
+          range.setEnd(chunk.firstChild, match.index + match[0].length);
+          const y = range.getBoundingClientRect().top;
+          if (top === undefined || y - top > threshold) {
+            starts.push(match.index);
+            top = y;
+          }
+        }
+        return starts;
+      }
+
+      function captionShortcut(event) {
+        if (document.fullscreenElement !== stage || event.repeat || event.isComposing ||
+            event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+        const key = event.key.toLowerCase();
+        if (key !== "f" && key !== "c") return;
+        event.preventDefault();
+        if (key === "c") {
+          session?.resetDisplay?.(true);
+          captionStream.replaceChildren();
+          return;
+        }
+        let remaining = 2;
+        const removed = [];
+        const latest = captionStream.lastElementChild;
+        if (!latest || latest.dataset.filtered) return;
+        const review = latest.review;
+        for (const chunk of [...captionStream.children].reverse()) {
+          const rows = rowStarts(chunk);
+          const start = rows.at(-remaining) ?? 0;
+          removed.unshift(chunk.textContent.slice(start));
+          if (start) chunk.textContent = chunk.textContent.slice(0, start).trimEnd();
+          else chunk.remove();
+          remaining -= rows.length;
+          if (remaining <= 0) break;
+        }
+        session?.resetDisplay?.(false);
+        const marker = pushCaptionChunk("[unclear]", 0);
+        marker.dataset.filtered = "true";
+        if (review) {
+          const seconds = ((performance.now() - review.start) / 1000).toFixed(1);
+          review.events.push(`[${seconds}s] Manually filtered to [unclear]: ${JSON.stringify(removed.join(" "))}`);
+        }
+      }
+      document.addEventListener("keydown", captionShortcut);
+
       function updateCaptionDepth() {
         const streamBounds = captionStream.getBoundingClientRect();
         const fadeStart = streamBounds.top + streamBounds.height * 0.08;
@@ -446,7 +499,7 @@
         const active = document.fullscreenElement === stage;
         captionExit.classList.remove("visible");
         fullscreenButton.setAttribute("aria-label", active ? "Exit fullscreen" : "Show translation fullscreen");
-        fullscreenButton.title = active ? "Exit fullscreen" : "Show translation fullscreen";
+        fullscreenButton.title = active ? "Exit fullscreen" : "Fullscreen · F filters the last two lines · C clears the screen";
       });
 
       async function refreshMicrophones() {
@@ -777,9 +830,22 @@
         let liveCaption = null;
         const history = { text: "" };
 
+        // Only the display buffer changes. A timed queue contains unseen text.
+        current.resetDisplay = clearQueue => {
+          if (clearQueue || liveCaption) pending = "";
+          if (clearQueue) {
+            clearTimeout(current.captionTimer);
+            current.captionTimer = null;
+          }
+          liveCaption = null;
+        };
+
         function renderCaption(text) {
           if (liveCaption?.isConnected) liveCaption.textContent = text;
-          else liveCaption = pushCaptionChunk(text, 300);
+          else {
+            liveCaption = pushCaptionChunk(text, 300);
+            liveCaption.review = current.review;
+          }
           updateCaptionDepth();
         }
 
@@ -812,7 +878,34 @@
         };
       }
 
+      // A leaked phrase can span several socket messages. Mark the gap once,
+      // without changing the original Arabic transcript or guessing a translation.
+      function geminiCaptionFilter() {
+        let inGap = false, previous = "";
+        return delta => {
+          if (!delta) return "";
+          const clean = delta.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15))
+            .replace(/،/g, ",").replace(/؟/g, "?").replace(/؛/g, ";")
+            .replace(/[\p{Bidi_Control}\u200c\u200d]/gu, "");
+          let output = "";
+          for (const char of clean) {
+            if (/\p{Script_Extensions=Arabic}/u.test(char)) {
+              if (!inGap) output += /[a-z0-9]/i.test(previous) ? " [unclear]" : "[unclear]";
+              inGap = true;
+            } else {
+              if (inGap && /\s/u.test(char)) continue;
+              if (inGap && /[a-z0-9]/i.test(char)) output += " ";
+              inGap = false;
+              output += char;
+              previous = char;
+            }
+          }
+          return output;
+        };
+      }
+
       function startGemini(current) {
+        const filterCaption = geminiCaptionFilter();
         const review = current.review = {start: performance.now(), source: [], translation: [], events: []};
         reviewSessions.push(review);
         reviewButton.hidden = false;
@@ -943,7 +1036,7 @@
                   live = true;
                 }
                 let input = message.serverContent?.inputTranscription?.text;
-                let text = message.serverContent?.outputTranscription?.text;
+                let text = filterCaption(message.serverContent?.outputTranscription?.text);
                 if (firstInput && input?.trim()) {
                   input = joinAfterReconnect(review.source, input);
                   firstInput = false;

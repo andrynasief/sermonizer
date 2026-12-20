@@ -31,3 +31,11 @@
       - distinguish literal meanings from spiritual expressions
       - attempt to understand metaphors throughout an explanation
   - Now this model is definetly better in terms of price, translation, and context intelligence.
+
+  ### Keyboard Shortcuts
+
+| Key | Action | Description |
+|-----|--------|-------------|
+| `F` | Filter | Replaces last two displayed lines with `[unclear]` |
+| `C` | Clear | Clears all captions without interrupting live translation. |
+| `Esc` | Exit | Exits fullscreen. |
